@@ -16,6 +16,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { MarkdownText } from "@/components/chat/MarkdownText";
 import { chatApi } from "@/lib/api/client";
 import { consumeSSEStream } from "@/lib/streaming/sse";
 import { useCartStore } from "@/stores/cartStore";
@@ -394,13 +395,19 @@ export default function ChatPage() {
               )}
 
               <div
-                className={`max-w-[85%] whitespace-pre-wrap rounded-2xl px-4 py-3 text-sm leading-relaxed ${
+                className={`max-w-[85%] rounded-2xl px-4 py-3 text-sm leading-relaxed ${
                   msg.role === "user"
-                    ? "bg-zinc-900 text-white"
+                    ? "whitespace-pre-wrap bg-zinc-900 text-white"
                     : "border border-stone-200 bg-stone-50/70 text-zinc-800"
                 }`}
               >
-                {msg.content || (
+                {msg.content ? (
+                  msg.role === "assistant" ? (
+                    <MarkdownText content={msg.content} />
+                  ) : (
+                    msg.content
+                  )
+                ) : (
                   <span className="inline-flex items-center gap-2 text-zinc-400">
                     <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
                     Thinking...

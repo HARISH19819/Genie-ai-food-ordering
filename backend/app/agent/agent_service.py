@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import threading
 import uuid
 from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager
@@ -38,6 +39,46 @@ from app.core.exceptions import AppError
 from app.models import Conversation, User
 
 MCPClientFactory = Callable[[str], AbstractAsyncContextManager[GenieMCPClient]]
+
+_concurrency_lock = threading.Lock()
+_active_chat_users: set[uuid.UUID] = set()
+_active_global_chats: int = 0
+
+
+def reset_chat_concurrency_state() -> None:
+    """Clear in-flight chat tracking (used by automated tests)."""
+    global _active_global_chats
+    with _concurrency_lock:
+        _active_chat_users.clear()
+        _active_global_chats = 0
+
+
+def _acquire_chat_slot(user_id: uuid.UUID, max_concurrent: int) -> None:
+    """Reject duplicate concurrent turns per user and bound global Gemini turns."""
+    global _active_global_chats
+    with _concurrency_lock:
+        if user_id in _active_chat_users:
+            raise AppError(
+                "Another chat request is already in progress for your account. Please wait.",
+                code="chat_concurrency_limit",
+                status_code=429,
+            )
+        if _active_global_chats >= max_concurrent:
+            raise AppError(
+                "Genie is temporarily at capacity. Please retry shortly.",
+                code="chat_capacity_exceeded",
+                status_code=429,
+            )
+        _active_chat_users.add(user_id)
+        _active_global_chats += 1
+
+
+def _release_chat_slot(user_id: uuid.UUID) -> None:
+    global _active_global_chats
+    with _concurrency_lock:
+        if user_id in _active_chat_users:
+            _active_chat_users.discard(user_id)
+            _active_global_chats = max(0, _active_global_chats - 1)
 
 
 def format_sse(event: str, data: dict[str, Any]) -> str:
@@ -147,46 +188,50 @@ class GenieAgentService:
         final_text = ""
         turn_status: str = "completed"
 
-        async with self._open_mcp(bearer_token) as mcp_client:
-            tools = await mcp_client.discover_tools()
-            allowed_names = {t.name for t in tools}
-            executor = MCPToolExecutor(
-                mcp_client=mcp_client,
-                allowed_tool_names=allowed_names,
-                conversation=conv,
-                conversation_manager=self._conv_mgr,
-            )
-
-            for _ in range(settings.genie_max_tool_iterations):
-                system_prompt = self._build_prompt(conv, user)
-                turn = await gemini.generate_turn(
-                    system_instruction=system_prompt,
-                    contents=contents,
-                    tools=tools,
+        _acquire_chat_slot(user.id, settings.genie_max_concurrent_requests)
+        try:
+            async with self._open_mcp(bearer_token) as mcp_client:
+                tools = await mcp_client.discover_tools()
+                allowed_names = {t.name for t in tools}
+                executor = MCPToolExecutor(
+                    mcp_client=mcp_client,
+                    allowed_tool_names=allowed_names,
+                    conversation=conv,
+                    conversation_manager=self._conv_mgr,
                 )
 
-                if not turn.function_calls:
-                    final_text = redact_secrets(turn.text or "I'm ready to help with your order.")
-                    break
+                for _ in range(settings.genie_max_tool_iterations):
+                    system_prompt = self._build_prompt(conv, user)
+                    turn = await gemini.generate_turn(
+                        system_instruction=system_prompt,
+                        contents=contents,
+                        tools=tools,
+                    )
 
-                if turn.raw_content is not None:
-                    contents.append(turn.raw_content)
-                elif turn.text:
-                    contents.append(build_model_content(turn.text))
+                    if not turn.function_calls:
+                        final_text = redact_secrets(turn.text or "I'm ready to help with your order.")
+                        break
 
-                fn_responses: list[tuple[str, dict[str, Any]]] = []
-                for call in turn.function_calls:
-                    outcome = await executor.execute(call.name, call.args)
-                    tool_activity.append(outcome.activity)
-                    fn_responses.append((outcome.tool_name, outcome.response_payload))
+                    if turn.raw_content is not None:
+                        contents.append(turn.raw_content)
+                    elif turn.text:
+                        contents.append(build_model_content(turn.text))
 
-                contents.append(build_function_response_content(fn_responses))
-            else:
-                turn_status = "limit_reached"
-                final_text = (
-                    "I reached the maximum number of tool steps for this turn. "
-                    "Please let me know how you'd like to continue."
-                )
+                    fn_responses: list[tuple[str, dict[str, Any]]] = []
+                    for call in turn.function_calls:
+                        outcome = await executor.execute(call.name, call.args)
+                        tool_activity.append(outcome.activity)
+                        fn_responses.append((outcome.tool_name, outcome.response_payload))
+
+                    contents.append(build_function_response_content(fn_responses))
+                else:
+                    turn_status = "limit_reached"
+                    final_text = (
+                        "I reached the maximum number of tool steps for this turn. "
+                        "Please let me know how you'd like to continue."
+                    )
+        finally:
+            _release_chat_slot(user.id)
 
         if conv.checkout_state == CheckoutState.AWAITING_CONFIRMATION.value and turn_status == "completed":
             turn_status = "awaiting_confirmation"
@@ -248,7 +293,10 @@ class GenieAgentService:
         final_text = ""
         turn_status = "completed"
 
+        slot_acquired = False
         try:
+            _acquire_chat_slot(user.id, settings.genie_max_concurrent_requests)
+            slot_acquired = True
             async with self._open_mcp(bearer_token) as mcp_client:
                 tools = await mcp_client.discover_tools()
                 allowed_names = {t.name for t in tools}
@@ -318,6 +366,9 @@ class GenieAgentService:
             )
             yield format_sse("done", {"status": "error", "conversation_id": str(conv.id)})
             return
+        finally:
+            if slot_acquired:
+                _release_chat_slot(user.id)
 
         if conv.checkout_state == CheckoutState.AWAITING_CONFIRMATION.value and turn_status == "completed":
             turn_status = "awaiting_confirmation"

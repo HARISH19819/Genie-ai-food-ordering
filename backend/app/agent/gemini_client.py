@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
+import logging
 from typing import Any, Protocol
 
 from google import genai
@@ -22,6 +23,8 @@ from google.genai import types
 from app.agent.mcp_client import MCPToolDefinition
 from app.core.config import get_settings
 from app.core.exceptions import ServiceUnavailableError
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -163,6 +166,28 @@ def _translate_genai_error(exc: Exception) -> ServiceUnavailableError:
     )
 
 
+def _log_usage_metadata(model: str, response: Any) -> None:
+    """Log non-sensitive Gemini token counts for spending visibility.
+
+    Never logs API keys, user prompts, tool payloads, or model text.
+    """
+    usage = getattr(response, "usage_metadata", None)
+    if usage is None:
+        return
+    prompt_tokens = getattr(usage, "prompt_token_count", None)
+    output_tokens = getattr(usage, "candidates_token_count", None)
+    total_tokens = getattr(usage, "total_token_count", None)
+    if prompt_tokens is None and output_tokens is None and total_tokens is None:
+        return
+    logger.info(
+        "Gemini usage model=%s prompt_tokens=%s output_tokens=%s total_tokens=%s",
+        model,
+        prompt_tokens,
+        output_tokens,
+        total_tokens,
+    )
+
+
 class GoogleGeminiClient:
     """Real Google Gemini API client backed by ``google-genai`` async models."""
 
@@ -171,6 +196,7 @@ class GoogleGeminiClient:
         *,
         api_key: str | None = None,
         model: str | None = None,
+        max_output_tokens: int | None = None,
         timeout_seconds: float | None = None,
     ) -> None:
         settings = get_settings()
@@ -182,6 +208,11 @@ class GoogleGeminiClient:
             )
 
         self._model = (model or settings.gemini_model).strip()
+        self._max_output_tokens = (
+            settings.gemini_max_output_tokens
+            if max_output_tokens is None
+            else max_output_tokens
+        )
         timeout_ms = int((timeout_seconds or settings.genie_request_timeout_seconds) * 1000)
         self._client = genai.Client(
             api_key=resolved_key,
@@ -199,6 +230,7 @@ class GoogleGeminiClient:
             system_instruction=system_instruction,
             tools=gemini_tools or None,
             temperature=0.2,
+            max_output_tokens=self._max_output_tokens,
             automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
         )
 
@@ -216,6 +248,7 @@ class GoogleGeminiClient:
                 contents=contents,
                 config=config,
             )
+            _log_usage_metadata(self._model, response)
             return _extract_calls_and_text(response)
         except Exception as exc:
             raise _translate_genai_error(exc) from exc
@@ -228,6 +261,7 @@ class GoogleGeminiClient:
         tools: list[MCPToolDefinition],
     ) -> AsyncIterator[ModelStreamChunk]:
         config = self._build_config(system_instruction=system_instruction, tools=tools)
+        last_chunk: Any | None = None
         try:
             stream = await self._client.aio.models.generate_content_stream(
                 model=self._model,
@@ -235,6 +269,7 @@ class GoogleGeminiClient:
                 config=config,
             )
             async for chunk in stream:
+                last_chunk = chunk
                 candidates = getattr(chunk, "candidates", None) or []
                 if not candidates:
                     continue
@@ -260,6 +295,8 @@ class GoogleGeminiClient:
                     function_calls=calls,
                     raw_parts=parts,
                 )
+            if last_chunk is not None:
+                _log_usage_metadata(self._model, last_chunk)
         except Exception as exc:
             raise _translate_genai_error(exc) from exc
 

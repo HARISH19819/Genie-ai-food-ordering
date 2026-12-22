@@ -22,6 +22,7 @@ from app.api.restaurants import router as restaurants_router
 from app.core.config import get_settings
 from app.core.database import check_database_connection
 from app.core.exceptions import AppError
+from app.core.rate_limit import RateLimitMiddleware
 from app.mcp.server import build_mcp_server, build_mcp_streamable_http_app
 from app.schemas.common import ErrorDetail
 
@@ -73,6 +74,10 @@ def create_app() -> FastAPI:
             "Streamable HTTP MCP server (/mcp), and the Gemini AI agent (/api/chat/*)."
         ),
     )
+
+    # Register pure-ASGI rate limiter inside CORSMiddleware so 429 responses
+    # still include proper CORS headers and SSE streams remain unbuffered.
+    application.add_middleware(RateLimitMiddleware)
 
     if settings.cors_origins:
         application.add_middleware(

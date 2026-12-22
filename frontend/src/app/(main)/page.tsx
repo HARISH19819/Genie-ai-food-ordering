@@ -16,6 +16,7 @@ import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { profileApi, restaurantApi } from "@/lib/api/client";
+import { useAuthStore } from "@/stores/authStore";
 import { SUPPORTED_CUISINES } from "@/lib/utils/format";
 import type { RestaurantSummary, UserProfile } from "@/types/api";
 
@@ -27,11 +28,16 @@ export default function HomePage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  async function loadHome() {
+  async function loadHome(isCancelled?: () => boolean) {
+    if (!useAuthStore.getState().user) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
       const userProfile = await profileApi.get().catch(() => null);
+      if (isCancelled?.() || !useAuthStore.getState().user) return;
       setProfile(userProfile);
       const list = await restaurantApi.list({
         city: userProfile?.city || undefined,
@@ -39,16 +45,24 @@ export default function HomePage() {
         page: 1,
         page_size: 6,
       });
+      if (isCancelled?.() || !useAuthStore.getState().user) return;
       setRestaurants(list.items);
     } catch (err) {
+      if (isCancelled?.() || !useAuthStore.getState().user) return;
       setError(err instanceof Error ? err.message : "Failed to load restaurants.");
     } finally {
-      setLoading(false);
+      if (!isCancelled?.()) {
+        setLoading(false);
+      }
     }
   }
 
   useEffect(() => {
-    void loadHome();
+    let cancelled = false;
+    void loadHome(() => cancelled);
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   function handleSearch(e: React.FormEvent) {
@@ -173,7 +187,7 @@ export default function HomePage() {
         ) : error ? (
           <Card className="p-8 text-center">
             <p className="text-sm text-red-700">{error}</p>
-            <Button onClick={loadHome} variant="outline" className="mt-4">
+            <Button onClick={() => void loadHome()} variant="outline" className="mt-4">
               Retry
             </Button>
           </Card>

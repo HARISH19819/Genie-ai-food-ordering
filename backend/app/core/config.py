@@ -83,10 +83,22 @@ class Settings(BaseSettings):
     # AI Agent (Phase 3)
     gemini_api_key: str = ""
     gemini_model: str = "gemini-3.5-flash-lite"
+    gemini_max_output_tokens: int = Field(default=1024, ge=64, le=8192)
     mcp_server_url: str = "http://localhost:8000/mcp"
     genie_max_tool_iterations: int = Field(default=8, ge=1, le=20)
+    genie_max_concurrent_requests: int = Field(default=6, ge=1, le=50)
     genie_request_timeout_seconds: float = Field(default=30.0, gt=1.0, le=180.0)
     genie_max_history_messages: int = Field(default=20, ge=2, le=100)
+
+    # HTTP Rate Limiting (Phase 7C-2; single-worker safe, swappable to Redis later)
+    rate_limit_enabled: bool = True
+    rate_limit_trusted_proxy_hops: int = Field(default=1, ge=0, le=5)
+    rate_limit_login_per_min: int = Field(default=10, ge=1, le=1000)
+    rate_limit_signup_per_min: int = Field(default=5, ge=1, le=1000)
+    rate_limit_eval_per_min: int = Field(default=60, ge=1, le=1000)
+    rate_limit_eval_per_hour: int = Field(default=200, ge=1, le=10000)
+    rate_limit_chat_per_min: int = Field(default=20, ge=1, le=1000)
+    rate_limit_mcp_per_min: int = Field(default=120, ge=1, le=5000)
 
     @field_validator("cors_origins", "mcp_allowed_hosts", mode="before")
     @classmethod
