@@ -11,9 +11,13 @@ psycopg[binary]>=3.2.0,<4.0.0
 
 # Authentication & Security
 PyJWT>=2.9.0,<3.0.0
+argon2-cffi>=23.1.0,<26.0.0
 
-# MCP Server (Streamable HTTP - implemented in Phase 2)
+# MCP Server (Streamable HTTP)
 mcp>=1.2.0,<2.0.0
+
+# AI Agent (Official Google Gemini Python SDK)
+google-genai>=1.0.0,<3.0.0
 
 # Testing & HTTP Client
 pytest>=8.3.0,<9.0.0

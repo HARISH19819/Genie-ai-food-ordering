@@ -1,4 +1,4 @@
-"""SQLAlchemy 2.x engine, session factory, and declarative base."""
+"""SQLAlchemy 2.x engine, session factory, health check, and declarative base."""
 
 from __future__ import annotations
 
@@ -6,7 +6,8 @@ from collections.abc import Generator
 from datetime import datetime, timezone
 from functools import lru_cache
 
-from sqlalchemy import DateTime, Engine, MetaData, create_engine, func
+from sqlalchemy import DateTime, Engine, MetaData, create_engine, func, text
+from sqlalchemy.engine import make_url
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
 from app.core.config import get_settings
@@ -45,15 +46,32 @@ class TimestampMixin:
     )
 
 
+def _normalize_postgres_url(database_url: str) -> str:
+    """Ensure Neon/PostgreSQL URLs explicitly use the psycopg v3 dialect."""
+    if database_url.startswith("postgresql://"):
+        return database_url.replace("postgresql://", "postgresql+psycopg://", 1)
+    if database_url.startswith("postgres://"):
+        return database_url.replace("postgres://", "postgresql+psycopg://", 1)
+    return database_url
+
+
 def create_db_engine(database_url: str | None = None, echo: bool | None = None) -> Engine:
-    """Create a SQLAlchemy engine using the supplied or configured URL."""
+    """Create a SQLAlchemy engine using the supplied or configured URL.
+
+    For PostgreSQL URLs (including Neon), ``pool_pre_ping=True`` is enabled
+    to recover gracefully from serverless idle disconnects, and TLS query
+    parameters such as ``sslmode=require`` are preserved without logging
+    credentials.
+    """
     settings = get_settings()
-    url = database_url or settings.database_url
+    raw_url = database_url or settings.database_url
+    url = _normalize_postgres_url(raw_url)
     kwargs: dict[str, object] = {
         "echo": settings.database_echo if echo is None else echo,
     }
     if not url.startswith("sqlite"):
         kwargs["pool_pre_ping"] = True
+        kwargs["pool_recycle"] = 300
     return create_engine(url, **kwargs)
 
 
@@ -82,3 +100,23 @@ def get_db() -> Generator[Session, None, None]:
         yield db
     finally:
         db.close()
+
+
+def check_database_connection(engine: Engine | None = None) -> dict[str, object]:
+    """Run a lightweight ``SELECT 1`` health check without exposing secrets."""
+    target_engine = engine or get_engine()
+    parsed = make_url(str(target_engine.url))
+    try:
+        with target_engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
+        return {
+            "status": "ok",
+            "dialect": target_engine.dialect.name,
+            "sslmode": parsed.query.get("sslmode"),
+        }
+    except Exception as exc:
+        return {
+            "status": "error",
+            "dialect": target_engine.dialect.name,
+            "error_type": type(exc).__name__,
+        }

@@ -6,10 +6,10 @@ import uuid
 from datetime import datetime
 from decimal import Decimal
 
-from pydantic import ConfigDict, Field, field_serializer, model_validator
+from pydantic import AliasChoices, ConfigDict, Field, field_serializer, model_validator
 
 from app.core.constants import DeliveryLocationSource, OrderActorType, OrderStatus, VegType
-from app.schemas.common import APIModel, TimestampedResponse
+from app.schemas.common import APIModel, PaginatedMeta, TimestampedResponse
 
 
 class OrderPreviewRequest(APIModel):
@@ -47,12 +47,12 @@ class OrderPreviewItem(APIModel):
 class OrderPreviewResponse(APIModel):
     """Response contract for ``POST /api/orders/preview``.
 
-    Returns an opaque ``confirmation_token`` bound to the current
-    ``cart_version`` with an expiry timestamp. Any subsequent cart edit
-    invalidates the confirmation token server-side.
+    Returns an unpredictable single-use ``confirmation_id`` bound to the
+    authenticated user, cart version, and price snapshot. Any subsequent
+    cart mutation invalidates the confirmation server-side.
     """
 
-    confirmation_token: str
+    confirmation_id: str
     cart_id: uuid.UUID
     cart_version: int = Field(ge=1)
     restaurant_id: str
@@ -61,10 +61,15 @@ class OrderPreviewResponse(APIModel):
     items: list[OrderPreviewItem]
     subtotal_amount: Decimal = Field(gt=Decimal("0"))
     delivery_fee: Decimal = Field(ge=Decimal("0"))
+    tax_amount: Decimal = Field(ge=Decimal("0"))
     total_amount: Decimal = Field(gt=Decimal("0"))
     eta_minutes: int = Field(gt=0)
+    delivery_address: str | None = None
+    delivery_lat: Decimal
+    delivery_lng: Decimal
     delivery_source: DeliveryLocationSource
     requires_high_value_confirm: bool
+    warnings: list[str] = Field(default_factory=list)
     expires_at: datetime
 
     @field_serializer("expires_at")
@@ -77,7 +82,11 @@ class PlaceOrderRequest(APIModel):
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
-    confirmation_token: str = Field(min_length=16, max_length=256)
+    confirmation_id: str = Field(
+        min_length=16,
+        max_length=256,
+        validation_alias=AliasChoices("confirmation_id", "confirmation_token"),
+    )
     high_value_confirmed: bool = Field(
         default=False,
         description="Must be True when preview total exceeds INR 2,000.",
@@ -128,10 +137,12 @@ class OrderResponse(TimestampedResponse):
     order_number: str
     user_id: uuid.UUID
     restaurant_id: str
+    restaurant_name: str | None = None
     status: OrderStatus
     currency: str = "INR"
     subtotal_amount: Decimal = Field(gt=Decimal("0"))
     delivery_fee: Decimal = Field(ge=Decimal("0"))
+    tax_amount: Decimal = Field(ge=Decimal("0"))
     total_amount: Decimal = Field(gt=Decimal("0"))
     eta_minutes: int = Field(gt=0)
     delivery_address: str | None
@@ -149,7 +160,33 @@ class OrderResponse(TimestampedResponse):
         return value.isoformat() if value is not None else None
 
 
+class OrderTrackResponse(APIModel):
+    """Response contract for ``GET /api/orders/{order_id}/track``."""
+
+    order_id: uuid.UUID
+    order_number: str
+    restaurant_id: str
+    restaurant_name: str | None = None
+    current_status: OrderStatus
+    latest_update_at: datetime
+    eta_minutes: int = Field(gt=0)
+    delivery_address: str | None = None
+    delivery_lat: Decimal
+    delivery_lng: Decimal
+    delivery_source: DeliveryLocationSource
+    is_simulated: bool = True
+    status_history: list[OrderStatusEventResponse]
+
+    @field_serializer("latest_update_at")
+    def serialize_latest_update(self, value: datetime) -> str:
+        return value.isoformat()
+
+
 class OrderListResponse(APIModel):
     """Response contract for ``GET /api/orders``."""
 
     items: list[OrderResponse]
+    page: int = Field(default=1, ge=1)
+    page_size: int = Field(default=20, ge=1, le=100)
+    total_pages: int = Field(default=0, ge=0)
+    meta: PaginatedMeta

@@ -29,13 +29,14 @@ class UpdateCartItemRequest(APIModel):
 
 
 class CartItemResponse(APIModel):
-    """Cart line item enriched with current dish metadata."""
+    """Cart line item enriched with current database dish metadata."""
 
     id: uuid.UUID
     dish_id: str
     dish_name: str
     veg_type: VegType
     jain_friendly: bool
+    spice_level: int = Field(ge=0, le=5)
     allergens: list[str]
     quantity: int = Field(ge=1, le=50)
     unit_price: Decimal = Field(gt=Decimal("0"))
@@ -50,8 +51,12 @@ class CartResponse(APIModel):
     user_id: uuid.UUID
     restaurant_id: str | None
     restaurant_name: str | None = None
+    restaurant_is_available: bool | None = None
     version: int = Field(ge=1)
     currency: str = "INR"
     items: list[CartItemResponse]
     subtotal_amount: Decimal = Field(ge=Decimal("0"))
+    delivery_fee: Decimal = Field(ge=Decimal("0"))
+    tax_amount: Decimal = Field(ge=Decimal("0"))
+    estimated_total: Decimal = Field(ge=Decimal("0"))
     item_count: int = Field(ge=0)

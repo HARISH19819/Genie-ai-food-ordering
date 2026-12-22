@@ -9,7 +9,7 @@ from sqlalchemy import engine_from_config, pool
 
 import app.models  # noqa: F401 - register all ORM models on Base.metadata
 from app.core.config import get_settings
-from app.core.database import Base
+from app.core.database import Base, _normalize_postgres_url
 
 config = context.config
 
@@ -20,8 +20,8 @@ target_metadata = Base.metadata
 
 
 def get_database_url() -> str:
-    """Resolve the database URL from environment-driven application settings."""
-    return get_settings().database_url
+    """Resolve the normalized database URL from application settings."""
+    return _normalize_postgres_url(get_settings().database_url)
 
 
 def run_migrations_offline() -> None:

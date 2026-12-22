@@ -31,6 +31,7 @@ from app.schemas.order import (
     OrderPreviewResponse,
     OrderResponse,
     OrderStatusEventResponse,
+    OrderTrackResponse,
     PlaceOrderRequest,
 )
 from app.schemas.profile import ProfileResponse, ProfileUpdateRequest
@@ -63,6 +64,7 @@ __all__ = [
     "CancelOrderRequest",
     "OrderItemResponse",
     "OrderStatusEventResponse",
+    "OrderTrackResponse",
     "OrderResponse",
     "OrderListResponse",
 ]

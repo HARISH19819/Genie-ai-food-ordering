@@ -1,0 +1,350 @@
+"""Genie AI Agent orchestration service (non-streaming and SSE streaming)."""
+
+from __future__ import annotations
+
+import json
+import uuid
+from collections.abc import AsyncIterator, Callable
+from contextlib import AbstractAsyncContextManager
+from typing import Any
+
+from sqlalchemy.orm import Session
+
+from app.agent.conversation_manager import ConversationManager
+from app.agent.gemini_client import (
+    GeminiClientProtocol,
+    GoogleGeminiClient,
+    build_function_response_content,
+    build_model_content,
+    build_user_content,
+)
+from app.agent.intent_parser import (
+    is_explicit_confirmation,
+    is_explicit_decline,
+    is_explicit_high_value_confirmation,
+)
+from app.agent.mcp_client import GenieMCPClient, open_mcp_client
+from app.agent.response_formatter import describe_tool_start, redact_secrets
+from app.agent.schemas import (
+    ChatRequest,
+    ChatResponse,
+    CheckoutState,
+    ToolActivityItem,
+)
+from app.agent.system_prompt import build_system_prompt
+from app.agent.tool_executor import MCPToolExecutor
+from app.core.config import get_settings
+from app.core.exceptions import AppError
+from app.models import Conversation, User
+
+MCPClientFactory = Callable[[str], AbstractAsyncContextManager[GenieMCPClient]]
+
+
+def format_sse(event: str, data: dict[str, Any]) -> str:
+    """Format a Server-Sent Event frame."""
+    return f"event: {event}\ndata: {json.dumps(data)}\n\n"
+
+
+class GenieAgentService:
+    """Orchestrates multi-turn Gemini reasoning over the authenticated Twiggy MCP server."""
+
+    def __init__(
+        self,
+        db: Session,
+        *,
+        gemini_client: GeminiClientProtocol | None = None,
+        mcp_client_factory: MCPClientFactory | None = None,
+    ) -> None:
+        self._db = db
+        self._conv_mgr = ConversationManager(db)
+        self._gemini_client = gemini_client
+        self._mcp_client_factory = mcp_client_factory
+
+    def _get_gemini(self) -> GeminiClientProtocol:
+        if self._gemini_client is not None:
+            return self._gemini_client
+        return GoogleGeminiClient()
+
+    def _open_mcp(self, bearer_token: str) -> AbstractAsyncContextManager[GenieMCPClient]:
+        if self._mcp_client_factory is not None:
+            return self._mcp_client_factory(bearer_token)
+        return open_mcp_client(bearer_token=bearer_token)
+
+    def _evaluate_confirmation_turn(self, conv: Conversation, user_message: str) -> None:
+        """Apply deterministic server-side approval/decline rules before invoking Gemini."""
+        if not conv.pending_confirmation_id:
+            return
+        if self._conv_mgr.is_pending_confirmation_expired(conv):
+            self._conv_mgr.clear_pending_confirmation(
+                conversation=conv,
+                new_state=CheckoutState.CART_UPDATED,
+            )
+            return
+
+        if is_explicit_decline(user_message):
+            self._conv_mgr.clear_pending_confirmation(
+                conversation=conv,
+                new_state=CheckoutState.CART_UPDATED,
+            )
+            return
+
+        if conv.pending_requires_high_value_confirm:
+            if is_explicit_high_value_confirmation(user_message):
+                conv.pending_user_approved = True
+                conv.pending_high_value_approved = True
+            elif is_explicit_confirmation(user_message):
+                conv.pending_user_approved = True
+        elif is_explicit_confirmation(user_message):
+            conv.pending_user_approved = True
+
+    def _build_initial_contents(self, conv: Conversation, user: User, user_message: str) -> list[Any]:
+        history = self._conv_mgr.load_recent_messages(
+            conversation_id=conv.id,
+            user_id=user.id,
+        )
+        contents: list[Any] = []
+        for msg in history:
+            if msg.role == "user":
+                contents.append(build_user_content(msg.content))
+            else:
+                contents.append(build_model_content(msg.content))
+        contents.append(build_user_content(user_message))
+        return contents
+
+    def _build_prompt(self, conv: Conversation, user: User) -> str:
+        p = user.profile
+        return build_system_prompt(
+            user_city=p.city if p else None,
+            user_diet=p.diet if p else None,
+            user_allergens=list(p.allergens) if p else [],
+            default_budget=str(p.default_budget) if (p and p.default_budget is not None) else None,
+            checkout_state=conv.checkout_state,
+            has_pending_confirmation=bool(conv.pending_confirmation_id),
+            requires_high_value_confirm=bool(conv.pending_requires_high_value_confirm),
+        )
+
+    async def run_chat(
+        self,
+        *,
+        user: User,
+        bearer_token: str,
+        payload: ChatRequest,
+    ) -> ChatResponse:
+        settings = get_settings()
+        conv = self._conv_mgr.get_or_create_conversation(
+            user_id=user.id,
+            conversation_id=payload.conversation_id,
+            initial_title=payload.message,
+        )
+        self._evaluate_confirmation_turn(conv, payload.message)
+        contents = self._build_initial_contents(conv, user, payload.message)
+        self._conv_mgr.append_message(conversation=conv, role="user", content=payload.message)
+        self._db.commit()
+
+        # Ensure Gemini key is configured before opening MCP session (fail fast, no fake response).
+        gemini = self._get_gemini()
+        tool_activity: list[ToolActivityItem] = []
+        final_text = ""
+        turn_status: str = "completed"
+
+        async with self._open_mcp(bearer_token) as mcp_client:
+            tools = await mcp_client.discover_tools()
+            allowed_names = {t.name for t in tools}
+            executor = MCPToolExecutor(
+                mcp_client=mcp_client,
+                allowed_tool_names=allowed_names,
+                conversation=conv,
+                conversation_manager=self._conv_mgr,
+            )
+
+            for _ in range(settings.genie_max_tool_iterations):
+                system_prompt = self._build_prompt(conv, user)
+                turn = await gemini.generate_turn(
+                    system_instruction=system_prompt,
+                    contents=contents,
+                    tools=tools,
+                )
+
+                if not turn.function_calls:
+                    final_text = redact_secrets(turn.text or "I'm ready to help with your order.")
+                    break
+
+                if turn.raw_content is not None:
+                    contents.append(turn.raw_content)
+                elif turn.text:
+                    contents.append(build_model_content(turn.text))
+
+                fn_responses: list[tuple[str, dict[str, Any]]] = []
+                for call in turn.function_calls:
+                    outcome = await executor.execute(call.name, call.args)
+                    tool_activity.append(outcome.activity)
+                    fn_responses.append((outcome.tool_name, outcome.response_payload))
+
+                contents.append(build_function_response_content(fn_responses))
+            else:
+                turn_status = "limit_reached"
+                final_text = (
+                    "I reached the maximum number of tool steps for this turn. "
+                    "Please let me know how you'd like to continue."
+                )
+
+        if conv.checkout_state == CheckoutState.AWAITING_CONFIRMATION.value and turn_status == "completed":
+            turn_status = "awaiting_confirmation"
+
+        self._conv_mgr.append_message(
+            conversation=conv,
+            role="assistant",
+            content=final_text,
+            tool_activity=tool_activity,
+        )
+        self._db.commit()
+
+        return ChatResponse(
+            conversation_id=conv.id,
+            response=final_text,
+            status=turn_status,  # type: ignore[arg-type]
+            checkout_state=CheckoutState(conv.checkout_state),
+            requires_high_value_confirm=bool(conv.pending_requires_high_value_confirm),
+            tool_activity=tool_activity,
+        )
+
+    async def stream_chat(
+        self,
+        *,
+        user: User,
+        bearer_token: str,
+        payload: ChatRequest,
+    ) -> AsyncIterator[str]:
+        """Yield real Server-Sent Events using Gemini streaming + MCP tool events."""
+        settings = get_settings()
+        try:
+            conv = self._conv_mgr.get_or_create_conversation(
+                user_id=user.id,
+                conversation_id=payload.conversation_id,
+                initial_title=payload.message,
+            )
+            self._evaluate_confirmation_turn(conv, payload.message)
+            contents = self._build_initial_contents(conv, user, payload.message)
+            self._conv_mgr.append_message(conversation=conv, role="user", content=payload.message)
+            self._db.commit()
+        except AppError as exc:
+            yield format_sse("error", {"code": exc.code, "message": exc.message})
+            yield format_sse("done", {"status": "error"})
+            return
+
+        yield format_sse(
+            "conversation_started",
+            {"conversation_id": str(conv.id), "checkout_state": conv.checkout_state},
+        )
+
+        try:
+            gemini = self._get_gemini()
+        except AppError as exc:
+            yield format_sse("error", {"code": exc.code, "message": exc.message})
+            yield format_sse("done", {"status": "error", "conversation_id": str(conv.id)})
+            return
+
+        tool_activity: list[ToolActivityItem] = []
+        final_text = ""
+        turn_status = "completed"
+
+        try:
+            async with self._open_mcp(bearer_token) as mcp_client:
+                tools = await mcp_client.discover_tools()
+                allowed_names = {t.name for t in tools}
+                executor = MCPToolExecutor(
+                    mcp_client=mcp_client,
+                    allowed_tool_names=allowed_names,
+                    conversation=conv,
+                    conversation_manager=self._conv_mgr,
+                )
+
+                for _ in range(settings.genie_max_tool_iterations):
+                    system_prompt = self._build_prompt(conv, user)
+                    accumulated_text: list[str] = []
+                    requested_calls = []
+
+                    async for chunk in gemini.stream_turn(
+                        system_instruction=system_prompt,
+                        contents=contents,
+                        tools=tools,
+                    ):
+                        if chunk.text_delta:
+                            safe_delta = redact_secrets(chunk.text_delta)
+                            accumulated_text.append(safe_delta)
+                            yield format_sse("assistant_delta", {"delta": safe_delta})
+                        if chunk.function_calls:
+                            requested_calls.extend(chunk.function_calls)
+
+                    if not requested_calls:
+                        final_text = "".join(accumulated_text).strip() or "I'm ready to help with your order."
+                        break
+
+                    if accumulated_text:
+                        contents.append(build_model_content("".join(accumulated_text)))
+
+                    fn_responses: list[tuple[str, dict[str, Any]]] = []
+                    for call in requested_calls:
+                        yield format_sse(
+                            "tool_started",
+                            {
+                                "tool_name": call.name,
+                                "summary": describe_tool_start(call.name),
+                            },
+                        )
+                        outcome = await executor.execute(call.name, call.args)
+                        tool_activity.append(outcome.activity)
+                        yield format_sse(
+                            "tool_completed",
+                            outcome.activity.model_dump(),
+                        )
+                        fn_responses.append((outcome.tool_name, outcome.response_payload))
+
+                    contents.append(build_function_response_content(fn_responses))
+                else:
+                    turn_status = "limit_reached"
+                    final_text = (
+                        "I reached the maximum number of tool steps for this turn. "
+                        "Please let me know how you'd like to continue."
+                    )
+        except AppError as exc:
+            yield format_sse("error", {"code": exc.code, "message": exc.message})
+            yield format_sse("done", {"status": "error", "conversation_id": str(conv.id)})
+            return
+        except Exception:
+            yield format_sse(
+                "error",
+                {"code": "internal_server_error", "message": "An unexpected internal error occurred."},
+            )
+            yield format_sse("done", {"status": "error", "conversation_id": str(conv.id)})
+            return
+
+        if conv.checkout_state == CheckoutState.AWAITING_CONFIRMATION.value and turn_status == "completed":
+            turn_status = "awaiting_confirmation"
+
+        self._conv_mgr.append_message(
+            conversation=conv,
+            role="assistant",
+            content=final_text,
+            tool_activity=tool_activity,
+        )
+        self._db.commit()
+
+        yield format_sse(
+            "assistant_message",
+            {
+                "conversation_id": str(conv.id),
+                "response": final_text,
+                "checkout_state": conv.checkout_state,
+                "requires_high_value_confirm": bool(conv.pending_requires_high_value_confirm),
+                "tool_activity": [item.model_dump() for item in tool_activity],
+            },
+        )
+        yield format_sse(
+            "done",
+            {
+                "status": turn_status,
+                "conversation_id": str(conv.id),
+                "checkout_state": conv.checkout_state,
+            },
+        )

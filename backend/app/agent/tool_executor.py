@@ -1,0 +1,230 @@
+"""Validated MCP tool executor with deterministic checkout confirmation guards.
+
+Executes Gemini-requested tool calls exclusively through the authenticated
+``GenieMCPClient``. Enforces the server-side checkout state machine so
+``place_order`` can NEVER run without a valid, unexpired, explicitly approved
+confirmation belonging to the current conversation and user.
+"""
+
+from __future__ import annotations
+
+import time
+from datetime import datetime
+from decimal import Decimal
+from typing import Any
+
+from app.agent.conversation_manager import ConversationManager
+from app.agent.mcp_client import GenieMCPClient, MCPToolCallResult
+from app.agent.response_formatter import summarize_tool_result
+from app.agent.schemas import CheckoutState, ToolActivityItem
+from app.models import Conversation
+
+
+class ToolExecutionOutcome:
+    """Outcome of a single validated tool invocation."""
+
+    def __init__(
+        self,
+        *,
+        tool_name: str,
+        response_payload: dict[str, Any],
+        activity: ToolActivityItem,
+    ) -> None:
+        self.tool_name = tool_name
+        self.response_payload = response_payload
+        self.activity = activity
+
+
+class MCPToolExecutor:
+    """Validates and dispatches Gemini tool requests through ``GenieMCPClient``."""
+
+    def __init__(
+        self,
+        *,
+        mcp_client: GenieMCPClient,
+        allowed_tool_names: set[str],
+        conversation: Conversation,
+        conversation_manager: ConversationManager,
+    ) -> None:
+        self._mcp = mcp_client
+        self._allowed = allowed_tool_names
+        self._conv = conversation
+        self._conv_mgr = conversation_manager
+        self._placed_order_in_turn = False
+
+    def _blocked(self, tool_name: str, code: str, message: str, start: float) -> ToolExecutionOutcome:
+        duration_ms = max(0, int((time.perf_counter() - start) * 1000))
+        payload = {"error": True, "code": code, "message": message}
+        return ToolExecutionOutcome(
+            tool_name=tool_name,
+            response_payload=payload,
+            activity=summarize_tool_result(
+                tool_name,
+                is_error=True,
+                payload=payload,
+                duration_ms=duration_ms,
+                blocked=True,
+            ),
+        )
+
+    async def execute(self, name: str, args: dict[str, Any]) -> ToolExecutionOutcome:
+        start = time.perf_counter()
+
+        if name not in self._allowed:
+            return self._blocked(
+                name,
+                "unknown_tool",
+                f"Tool '{name}' is not available on the Twiggy MCP server.",
+                start,
+            )
+
+        # Strip any attempted user_id injection defensively.
+        sanitized_args = {k: v for k, v in (args or {}).items() if k != "user_id"}
+
+        # Deterministic checkout confirmation state machine guards for place_order.
+        if name == "place_order":
+            if self._placed_order_in_turn:
+                return self._blocked(
+                    name,
+                    "duplicate_order_call_blocked",
+                    "An order was already placed in this turn; duplicate retry blocked.",
+                    start,
+                )
+            if not self._conv.pending_confirmation_id:
+                return self._blocked(
+                    name,
+                    "preview_required",
+                    "You must call preview_order and obtain explicit user confirmation before placing an order.",
+                    start,
+                )
+            if self._conv_mgr.is_pending_confirmation_expired(self._conv):
+                self._conv_mgr.clear_pending_confirmation(
+                    conversation=self._conv,
+                    new_state=CheckoutState.CART_UPDATED,
+                )
+                return self._blocked(
+                    name,
+                    "confirmation_expired",
+                    "The previous preview confirmation expired. Please call preview_order again.",
+                    start,
+                )
+            if not self._conv.pending_user_approved:
+                return self._blocked(
+                    name,
+                    "explicit_confirmation_required",
+                    "Waiting for explicit user confirmation of the order preview before calling place_order.",
+                    start,
+                )
+            if (
+                self._conv.pending_requires_high_value_confirm
+                and not self._conv.pending_high_value_approved
+            ):
+                return self._blocked(
+                    name,
+                    "high_value_confirmation_required",
+                    "Orders exceeding INR 2,000 require explicit high-value confirmation from the user.",
+                    start,
+                )
+            # Always bind to the server-tracked pending confirmation ID (ignore hallucinated IDs).
+            sanitized_args = {
+                "confirmation_id": self._conv.pending_confirmation_id,
+                "high_value_confirmed": bool(
+                    self._conv.pending_requires_high_value_confirm
+                    and self._conv.pending_high_value_approved
+                ),
+            }
+
+        try:
+            mcp_result: MCPToolCallResult = await self._mcp.call_tool(name, sanitized_args)
+        except Exception:
+            duration_ms = max(0, int((time.perf_counter() - start) * 1000))
+            payload = {
+                "error": True,
+                "code": "mcp_invocation_error",
+                "message": f"Failed to execute MCP tool '{name}'.",
+            }
+            return ToolExecutionOutcome(
+                tool_name=name,
+                response_payload=payload,
+                activity=summarize_tool_result(
+                    name,
+                    is_error=True,
+                    payload=payload,
+                    duration_ms=duration_ms,
+                ),
+            )
+
+        duration_ms = max(0, int((time.perf_counter() - start) * 1000))
+        self._apply_state_transition(name, mcp_result)
+
+        response_payload = (
+            {"error": True, **mcp_result.payload}
+            if mcp_result.is_error
+            else mcp_result.payload
+        )
+        return ToolExecutionOutcome(
+            tool_name=name,
+            response_payload=response_payload,
+            activity=summarize_tool_result(
+                name,
+                is_error=mcp_result.is_error,
+                payload=mcp_result.payload,
+                duration_ms=duration_ms,
+            ),
+        )
+
+    def _apply_state_transition(self, tool_name: str, result: MCPToolCallResult) -> None:
+        if result.is_error:
+            err_code = str(result.payload.get("code", ""))
+            if tool_name == "place_order" and err_code in {
+                "confirmation_expired",
+                "confirmation_invalidated",
+                "confirmation_consumed",
+                "price_changed",
+            }:
+                self._conv_mgr.clear_pending_confirmation(
+                    conversation=self._conv,
+                    new_state=CheckoutState.CART_UPDATED,
+                )
+            return
+
+        if tool_name == "search_restaurants" and self._conv.checkout_state == CheckoutState.DISCOVERY.value:
+            self._conv.checkout_state = CheckoutState.DISCOVERY.value
+        elif tool_name == "get_menu" and self._conv.checkout_state in {
+            CheckoutState.DISCOVERY.value,
+            CheckoutState.MENU_SELECTION.value,
+        }:
+            self._conv.checkout_state = CheckoutState.MENU_SELECTION.value
+        elif tool_name == "add_to_cart":
+            # Any cart modification invalidates any pending preview confirmation!
+            self._conv_mgr.clear_pending_confirmation(
+                conversation=self._conv,
+                new_state=CheckoutState.CART_UPDATED,
+            )
+        elif tool_name == "preview_order":
+            conf_id = result.payload.get("confirmation_id")
+            raw_exp = result.payload.get("expires_at")
+            raw_total = result.payload.get("total_amount")
+            if conf_id and raw_exp and raw_total:
+                expires_at = datetime.fromisoformat(str(raw_exp).replace("Z", "+00:00"))
+                self._conv_mgr.set_pending_confirmation(
+                    conversation=self._conv,
+                    confirmation_id=str(conf_id),
+                    expires_at=expires_at,
+                    cart_version=result.payload.get("cart_version"),
+                    total_amount=Decimal(str(raw_total)),
+                    requires_high_value_confirm=bool(
+                        result.payload.get("requires_high_value_confirm", False)
+                    ),
+                )
+        elif tool_name == "place_order":
+            self._placed_order_in_turn = True
+            self._conv_mgr.clear_pending_confirmation(
+                conversation=self._conv,
+                new_state=CheckoutState.ORDER_PLACED,
+            )
+        elif tool_name == "cancel_order":
+            self._conv_mgr.clear_pending_confirmation(
+                conversation=self._conv,
+                new_state=CheckoutState.CANCELLED,
+            )

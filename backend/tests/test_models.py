@@ -56,7 +56,9 @@ def _make_sqlite_engine():
 
 
 def test_metadata_contains_all_ten_required_tables() -> None:
-    assert set(Base.metadata.tables.keys()) == EXPECTED_TABLES
+    actual = set(Base.metadata.tables.keys())
+    assert EXPECTED_TABLES.issubset(actual)
+    assert {"conversations", "conversation_messages"}.issubset(actual)
 
 
 def test_postgresql_ddl_compiles_cleanly() -> None:

@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from functools import lru_cache
 from decimal import Decimal
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import Field, field_validator, model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
 class Settings(BaseSettings):
@@ -48,6 +48,7 @@ class Settings(BaseSettings):
 
     # Commerce business rules
     order_confirmation_ttl_seconds: int = Field(default=600, ge=60, le=3600)
+    order_cancel_cutoff_minutes: int = Field(default=15, ge=1, le=120)
     high_value_order_threshold_inr: Decimal = Field(
         default=Decimal("2000.00"),
         gt=Decimal("0"),
@@ -56,23 +57,38 @@ class Settings(BaseSettings):
         default=Decimal("40.00"),
         ge=Decimal("0"),
     )
+    gst_tax_rate: Decimal = Field(
+        default=Decimal("0.05"),
+        ge=Decimal("0"),
+        le=Decimal("0.50"),
+    )
     estimated_delivery_speed_kmph: float = Field(default=20.0, gt=0.0, le=100.0)
     min_travel_minutes: int = Field(default=5, ge=1, le=60)
+    delivery_buffer_minutes: int = Field(default=5, ge=0, le=30)
 
     # CORS
-    cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:3000"])
+    cors_origins: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: ["http://localhost:3000"]
+    )
 
-    # MCP Server (Phase 2)
+    # MCP Server (Phase 2C)
     mcp_server_host: str = "0.0.0.0"
     mcp_server_port: int = Field(default=8001, ge=1, le=65535)
     mcp_mount_path: str = "/mcp"
+    mcp_allowed_hosts: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: ["127.0.0.1:*", "localhost:*", "testserver"]
+    )
     commerce_api_base_url: str = "http://localhost:8000"
 
     # AI Agent (Phase 3)
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-2.5-flash"
+    gemini_model: str = "gemini-3.5-flash-lite"
+    mcp_server_url: str = "http://localhost:8000/mcp"
+    genie_max_tool_iterations: int = Field(default=8, ge=1, le=20)
+    genie_request_timeout_seconds: float = Field(default=30.0, gt=1.0, le=180.0)
+    genie_max_history_messages: int = Field(default=20, ge=2, le=100)
 
-    @field_validator("cors_origins", mode="before")
+    @field_validator("cors_origins", "mcp_allowed_hosts", mode="before")
     @classmethod
     def parse_cors_origins(cls, value: object) -> object:
         """Accept either a JSON array or a comma-separated string."""
@@ -81,7 +97,9 @@ class Settings(BaseSettings):
             if not raw:
                 return []
             if raw.startswith("["):
-                return value
+                import json
+
+                return json.loads(raw)
             return [origin.strip() for origin in raw.split(",") if origin.strip()]
         return value
 
@@ -111,6 +129,19 @@ class Settings(BaseSettings):
                 )
             if "CHANGE_ME" in self.database_url:
                 raise ValueError("DATABASE_URL must not use placeholder values.")
+            if "*" in self.cors_origins:
+                raise ValueError("CORS_ORIGINS must not contain wildcard '*' in staging/production.")
+            if self.app_env == "production":
+                for origin in self.cors_origins:
+                    lowered = origin.lower()
+                    if "localhost" in lowered or "127.0.0.1" in lowered:
+                        raise ValueError(
+                            "CORS_ORIGINS must not include localhost/127.0.0.1 in production."
+                        )
+                    if not lowered.startswith("https://"):
+                        raise ValueError(
+                            "CORS_ORIGINS entries must use https:// in production."
+                        )
         return self
 
     @property

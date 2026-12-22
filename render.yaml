@@ -1,0 +1,76 @@
+# Render Blueprint for Genie AI Food Ordering Platform
+# Architecture: FastAPI Commerce API (/api/*), Gemini AI Agent (/api/chat/*),
+# and authenticated Remote Streamable HTTP MCP Server (/mcp) run as ONE
+# web service backed by Neon PostgreSQL.
+#
+# IMPORTANT:
+# - Never commit real credentials or deployment URLs here.
+# - Use `--workers 1` because FastMCP uses `stateless_http=False` (in-memory
+#   session tracking per process). Scale horizontally only after switching to
+#   stateless HTTP or adding sticky sessions / a shared session store.
+# - `preDeployCommand` runs on Render paid plans. If using the Free plan, run
+#   `alembic upgrade head` from a trusted shell against Neon before starting.
+
+services:
+  - type: web
+    name: genie-backend
+    runtime: python
+    rootDir: backend
+    buildCommand: pip install --upgrade pip && pip install -r requirements.txt
+    preDeployCommand: alembic upgrade head
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1 --proxy-headers --forwarded-allow-ips='*'
+    healthCheckPath: /health
+    autoDeploy: false
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.10
+      - key: APP_ENV
+        value: production
+      - key: DEBUG
+        value: "false"
+      - key: API_PREFIX
+        value: /api
+      - key: MCP_MOUNT_PATH
+        value: /mcp
+      - key: DATABASE_ECHO
+        value: "false"
+      - key: JWT_ALGORITHM
+        value: HS256
+      - key: JWT_ACCESS_TOKEN_EXPIRE_MINUTES
+        value: "120"
+      - key: EVAL_TOKEN_EXPIRE_MINUTES
+        value: "60"
+      - key: ORDER_CONFIRMATION_TTL_SECONDS
+        value: "600"
+      - key: ORDER_CANCEL_CUTOFF_MINUTES
+        value: "15"
+      - key: HIGH_VALUE_ORDER_THRESHOLD_INR
+        value: "2000.00"
+      - key: DEFAULT_DELIVERY_FEE_INR
+        value: "40.00"
+      - key: GST_TAX_RATE
+        value: "0.05"
+      - key: GEMINI_MODEL
+        value: gemini-3.5-flash-lite
+      - key: GENIE_MAX_TOOL_ITERATIONS
+        value: "8"
+      - key: GENIE_REQUEST_TIMEOUT_SECONDS
+        value: "30"
+      - key: GENIE_MAX_HISTORY_MESSAGES
+        value: "20"
+
+      # Secrets & deployment-specific URLs (set in Render Dashboard, never committed)
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_SECRET_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
+      - key: MCP_ALLOWED_HOSTS
+        sync: false
+      - key: COMMERCE_API_BASE_URL
+        sync: false
+      - key: MCP_SERVER_URL
+        sync: false

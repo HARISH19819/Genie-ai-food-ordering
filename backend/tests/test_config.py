@@ -77,6 +77,39 @@ def test_production_accepts_valid_configuration() -> None:
         debug=False,
         jwt_secret_key="a" * 64,
         database_url="postgresql+psycopg://u:p@neon.tech:5432/genie?sslmode=require",
+        cors_origins=["https://genie.vercel.app"],
     )
     assert settings.app_env == "production"
     assert settings.is_postgresql is True
+
+
+def test_production_rejects_wildcard_or_localhost_cors() -> None:
+    valid_secret = "s" * 48
+    valid_db = "postgresql+psycopg://u:p@neon.tech:5432/genie?sslmode=require"
+    with pytest.raises(ValidationError, match="wildcard"):
+        Settings(
+            _env_file=None,
+            app_env="staging",
+            debug=False,
+            jwt_secret_key=valid_secret,
+            database_url=valid_db,
+            cors_origins=["*"],
+        )
+    with pytest.raises(ValidationError, match="localhost"):
+        Settings(
+            _env_file=None,
+            app_env="production",
+            debug=False,
+            jwt_secret_key=valid_secret,
+            database_url=valid_db,
+            cors_origins=["http://localhost:3000"],
+        )
+    with pytest.raises(ValidationError, match="https://"):
+        Settings(
+            _env_file=None,
+            app_env="production",
+            debug=False,
+            jwt_secret_key=valid_secret,
+            database_url=valid_db,
+            cors_origins=["http://genie.vercel.app"],
+        )

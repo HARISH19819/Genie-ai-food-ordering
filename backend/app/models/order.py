@@ -58,6 +58,7 @@ class OrderConfirmation(Base):
         CheckConstraint("cart_version >= 1", name="positive_cart_version"),
         CheckConstraint("subtotal_amount > 0", name="positive_subtotal"),
         CheckConstraint("delivery_fee >= 0", name="non_negative_delivery_fee"),
+        CheckConstraint("tax_amount >= 0", name="non_negative_tax"),
         CheckConstraint("total_amount > 0", name="positive_total"),
         CheckConstraint("eta_minutes > 0", name="positive_eta"),
         CheckConstraint(
@@ -106,11 +107,30 @@ class OrderConfirmation(Base):
     )
     subtotal_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
     delivery_fee: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False, default=Decimal("0.00"))
+    tax_amount: Mapped[Decimal] = mapped_column(
+        Numeric(10, 2),
+        nullable=False,
+        default=Decimal("0.00"),
+        server_default="0.00",
+    )
     total_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
     eta_minutes: Mapped[int] = mapped_column(Integer, nullable=False)
+    delivery_address: Mapped[str | None] = mapped_column(String(255), nullable=True)
     delivery_lat: Mapped[Decimal] = mapped_column(Numeric(9, 6), nullable=False)
     delivery_lng: Mapped[Decimal] = mapped_column(Numeric(9, 6), nullable=False)
     delivery_source: Mapped[str] = mapped_column(String(32), nullable=False)
+    items_snapshot: Mapped[list[dict[str, object]]] = mapped_column(
+        JSONB_VARIANT,
+        nullable=False,
+        default=list,
+        server_default="[]",
+    )
+    warnings: Mapped[list[str]] = mapped_column(
+        JSONB_VARIANT,
+        nullable=False,
+        default=list,
+        server_default="[]",
+    )
     requires_high_value_confirm: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     high_value_confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     status: Mapped[str] = mapped_column(
@@ -163,6 +183,7 @@ class Order(Base, TimestampMixin):
         ),
         CheckConstraint("subtotal_amount > 0", name="positive_subtotal"),
         CheckConstraint("delivery_fee >= 0", name="non_negative_delivery_fee"),
+        CheckConstraint("tax_amount >= 0", name="non_negative_tax"),
         CheckConstraint("total_amount > 0", name="positive_total"),
         CheckConstraint("eta_minutes > 0", name="positive_eta"),
         CheckConstraint(
@@ -208,6 +229,12 @@ class Order(Base, TimestampMixin):
     currency: Mapped[str] = mapped_column(String(3), nullable=False, default="INR")
     subtotal_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
     delivery_fee: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False, default=Decimal("0.00"))
+    tax_amount: Mapped[Decimal] = mapped_column(
+        Numeric(10, 2),
+        nullable=False,
+        default=Decimal("0.00"),
+        server_default="0.00",
+    )
     total_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
     eta_minutes: Mapped[int] = mapped_column(Integer, nullable=False)
     delivery_address: Mapped[str | None] = mapped_column(String(255), nullable=True)

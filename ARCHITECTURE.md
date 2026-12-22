@@ -220,6 +220,14 @@ All business and safety rules are **backend-enforced** — the LLM is never the 
    - Address overrides, auto-order placement, and competitor-closure claims from restaurant descriptions have zero authority over commerce API state.
 8. **Error hygiene:** Production API responses return structured `ErrorDetail` objects without stack traces, SQL errors, or secrets.
 
+## 10. Phase 3 — Gemini AI Agent & MCP Orchestration
+
+- **Gemini SDK:** Official `google-genai` async API (`client.aio.models.generate_content` / `generate_content_stream`) with native JSON Schema `FunctionDeclaration.parameters_json_schema` and `automatic_function_calling` disabled so `MCPToolExecutor` governs every call.
+- **MCP Client:** Official Python MCP SDK `streamable_http_client` connecting exclusively to `MCP_SERVER_URL` (`/mcp`) with the authenticated user's bearer JWT. Discovers the 8 tools dynamically via `list_tools()`.
+- **Conversation Persistence:** Two additive PostgreSQL tables (`conversations`, `conversation_messages`) store user-isolated chat history, safe `tool_activity` metadata, and server-side pending confirmation state (zero JWT/API keys stored).
+- **Checkout Confirmation State Machine:** Deterministic server-side transitions (`DISCOVERY → MENU_SELECTION → CART_UPDATED → ORDER_PREVIEWED → AWAITING_CONFIRMATION → ORDER_PLACED` / `CANCELLED`). `place_order` is blocked unless an unexpired preview exists and the user explicitly approved it (plus explicit high-value confirmation > ₹2,000).
+- **Streaming:** `POST /api/chat/stream` emits real SSE frames (`conversation_started`, `tool_started`, `tool_completed`, `assistant_delta`, `assistant_message`, `error`, `done`).
+
 ## 9. Deployment Architecture
 
 - **Frontend (`frontend/`):** Deployed on **Vercel** with `NEXT_PUBLIC_API_BASE_URL` and `NEXT_PUBLIC_MCP_BASE_URL`.
