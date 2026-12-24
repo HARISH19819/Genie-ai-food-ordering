@@ -8,16 +8,35 @@ messages and never bypasses MCP authentication.
 from __future__ import annotations
 
 import json
+import logging
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any, AsyncIterator
 
+import anyio
 import httpx
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
 from app.core.config import get_settings
 from app.core.exceptions import AuthenticationError, ServiceUnavailableError
+
+logger = logging.getLogger(__name__)
+
+
+def _format_exc_types(exc: BaseException) -> str:
+    if isinstance(exc, BaseExceptionGroup):
+        return f"{type(exc).__name__}[{','.join(_format_exc_types(sub) for sub in exc.exceptions)}]"
+    return type(exc).__name__
+
+
+def _is_only_closed_resource_error(exc: BaseException) -> bool:
+    """Return True strictly when every leaf exception is ``anyio.ClosedResourceError``."""
+    if isinstance(exc, anyio.ClosedResourceError):
+        return True
+    if isinstance(exc, BaseExceptionGroup) and exc.exceptions:
+        return all(_is_only_closed_resource_error(sub) for sub in exc.exceptions)
+    return False
 
 
 @dataclass(frozen=True)
@@ -122,6 +141,7 @@ async def open_mcp_client(
 
     headers = {"Authorization": f"Bearer {bearer_token.strip()}"}
     body_failed = False
+    yield_completed = False
     try:
         async with httpx.AsyncClient(headers=headers, timeout=timeout) as http_client:
             async with streamable_http_client(target_url, http_client=http_client) as (
@@ -133,12 +153,19 @@ async def open_mcp_client(
                     await session.initialize()
                     try:
                         yield GenieMCPClient(session)
+                        yield_completed = True
                     except BaseException:
                         body_failed = True
                         raise
     except httpx.HTTPStatusError as exc:
         if body_failed:
             raise
+        logger.warning(
+            "MCP client HTTP error phase=%s status=%s exc=%s",
+            "teardown" if yield_completed else "connect",
+            exc.response.status_code,
+            _format_exc_types(exc),
+        )
         if exc.response.status_code == 401:
             raise AuthenticationError(
                 "MCP server rejected bearer authentication.",
@@ -152,6 +179,11 @@ async def open_mcp_client(
     except (httpx.TimeoutException, TimeoutError) as exc:
         if body_failed:
             raise
+        logger.warning(
+            "MCP client timeout phase=%s exc=%s",
+            "teardown" if yield_completed else "connect",
+            _format_exc_types(exc),
+        )
         raise ServiceUnavailableError(
             "Timed out connecting to remote MCP server.",
             code="mcp_timeout",
@@ -159,6 +191,20 @@ async def open_mcp_client(
     except Exception as exc:
         if body_failed:
             raise
+        # Only ignore a pure ClosedResourceError raised strictly during teardown
+        # AFTER the caller's `async with` block completed normally with no error.
+        if yield_completed and _is_only_closed_resource_error(exc):
+            logger.warning(
+                "MCP client teardown ClosedResourceError after completed session exc=%s",
+                _format_exc_types(exc),
+            )
+            return
+        phase = "teardown" if yield_completed else "connect"
+        logger.warning(
+            "MCP client error phase=%s exc=%s",
+            phase,
+            _format_exc_types(exc),
+        )
         # Unwrap ExceptionGroup / TaskGroup errors produced by anyio/MCP client cleanly.
         msg = str(exc)
         if "401" in msg or "Unauthorized" in msg:

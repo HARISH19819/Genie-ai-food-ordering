@@ -51,7 +51,7 @@ class CheckoutService:
         availability = check_restaurant_availability(
             is_open=restaurant.is_open,
             open_hours=restaurant.open_hours,
-            now=current_time,
+            now=now,
         )
         if not availability.is_available:
             raise ConflictError(

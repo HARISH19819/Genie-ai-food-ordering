@@ -8,6 +8,7 @@ confirmation belonging to the current conversation and user.
 
 from __future__ import annotations
 
+import logging
 import time
 from datetime import datetime
 from decimal import Decimal
@@ -18,6 +19,14 @@ from app.agent.mcp_client import GenieMCPClient, MCPToolCallResult
 from app.agent.response_formatter import summarize_tool_result
 from app.agent.schemas import CheckoutState, ToolActivityItem
 from app.models import Conversation
+
+logger = logging.getLogger(__name__)
+
+
+def _format_exc_types(exc: BaseException) -> str:
+    if isinstance(exc, BaseExceptionGroup):
+        return f"{type(exc).__name__}[{','.join(_format_exc_types(sub) for sub in exc.exceptions)}]"
+    return type(exc).__name__
 
 
 class ToolExecutionOutcome:
@@ -136,8 +145,15 @@ class MCPToolExecutor:
 
         try:
             mcp_result: MCPToolCallResult = await self._mcp.call_tool(name, sanitized_args)
-        except Exception:
+        except Exception as exc:
             duration_ms = max(0, int((time.perf_counter() - start) * 1000))
+            logger.warning(
+                "MCP tool invocation failed tool=%s conv_id=%s duration_ms=%d exc=%s",
+                name,
+                self._conv.id,
+                duration_ms,
+                _format_exc_types(exc),
+            )
             payload = {
                 "error": True,
                 "code": "mcp_invocation_error",

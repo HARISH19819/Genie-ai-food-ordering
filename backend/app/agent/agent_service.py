@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import threading
 import uuid
 from collections.abc import AsyncIterator, Callable
@@ -39,6 +40,16 @@ from app.core.exceptions import AppError
 from app.models import Conversation, User
 
 MCPClientFactory = Callable[[str], AbstractAsyncContextManager[GenieMCPClient]]
+
+logger = logging.getLogger(__name__)
+
+
+def _format_exc_types(exc: BaseException) -> str:
+    """Return safe exception class names (recursing into ExceptionGroup) with no message text."""
+    if isinstance(exc, BaseExceptionGroup):
+        inner = ",".join(_format_exc_types(sub) for sub in exc.exceptions)
+        return f"{type(exc).__name__}[{inner}]"
+    return type(exc).__name__
 
 _concurrency_lock = threading.Lock()
 _active_chat_users: set[uuid.UUID] = set()
@@ -189,6 +200,7 @@ class GenieAgentService:
         turn_status: str = "completed"
 
         _acquire_chat_slot(user.id, settings.genie_max_concurrent_requests)
+        iteration = 0
         try:
             async with self._open_mcp(bearer_token) as mcp_client:
                 tools = await mcp_client.discover_tools()
@@ -200,7 +212,7 @@ class GenieAgentService:
                     conversation_manager=self._conv_mgr,
                 )
 
-                for _ in range(settings.genie_max_tool_iterations):
+                for iteration in range(1, settings.genie_max_tool_iterations + 1):
                     system_prompt = self._build_prompt(conv, user)
                     turn = await gemini.generate_turn(
                         system_instruction=system_prompt,
@@ -230,19 +242,41 @@ class GenieAgentService:
                         "I reached the maximum number of tool steps for this turn. "
                         "Please let me know how you'd like to continue."
                     )
+        except AppError:
+            raise
+        except Exception as exc:
+            logger.error(
+                "Unhandled run_chat error conv_id=%s iteration=%d tool_count=%d exc=%s",
+                conv.id,
+                iteration,
+                len(tool_activity),
+                _format_exc_types(exc),
+            )
+            raise
         finally:
             _release_chat_slot(user.id)
 
         if conv.checkout_state == CheckoutState.AWAITING_CONFIRMATION.value and turn_status == "completed":
             turn_status = "awaiting_confirmation"
 
-        self._conv_mgr.append_message(
-            conversation=conv,
-            role="assistant",
-            content=final_text,
-            tool_activity=tool_activity,
-        )
-        self._db.commit()
+        try:
+            self._conv_mgr.append_message(
+                conversation=conv,
+                role="assistant",
+                content=final_text,
+                tool_activity=tool_activity,
+            )
+            self._db.commit()
+        except Exception as exc:
+            self._db.rollback()
+            logger.error(
+                "Failed persisting run_chat response conv_id=%s iteration=%d tool_count=%d exc=%s",
+                conv.id,
+                iteration,
+                len(tool_activity),
+                _format_exc_types(exc),
+            )
+            raise
 
         return ChatResponse(
             conversation_id=conv.id,
@@ -273,7 +307,21 @@ class GenieAgentService:
             self._conv_mgr.append_message(conversation=conv, role="user", content=payload.message)
             self._db.commit()
         except AppError as exc:
+            self._db.rollback()
             yield format_sse("error", {"code": exc.code, "message": exc.message})
+            yield format_sse("done", {"status": "error"})
+            return
+        except Exception as exc:
+            self._db.rollback()
+            logger.error(
+                "Failed initializing stream_chat conversation conv_id=%s exc=%s",
+                payload.conversation_id,
+                _format_exc_types(exc),
+            )
+            yield format_sse(
+                "error",
+                {"code": "internal_server_error", "message": "An unexpected internal error occurred."},
+            )
             yield format_sse("done", {"status": "error"})
             return
 
@@ -294,6 +342,7 @@ class GenieAgentService:
         turn_status = "completed"
 
         slot_acquired = False
+        iteration = 0
         try:
             _acquire_chat_slot(user.id, settings.genie_max_concurrent_requests)
             slot_acquired = True
@@ -307,7 +356,7 @@ class GenieAgentService:
                     conversation_manager=self._conv_mgr,
                 )
 
-                for _ in range(settings.genie_max_tool_iterations):
+                for iteration in range(1, settings.genie_max_tool_iterations + 1):
                     system_prompt = self._build_prompt(conv, user)
                     accumulated_text: list[str] = []
                     requested_calls = []
@@ -359,7 +408,14 @@ class GenieAgentService:
             yield format_sse("error", {"code": exc.code, "message": exc.message})
             yield format_sse("done", {"status": "error", "conversation_id": str(conv.id)})
             return
-        except Exception:
+        except Exception as exc:
+            logger.error(
+                "Unhandled stream_chat error conv_id=%s iteration=%d tool_count=%d exc=%s",
+                conv.id,
+                iteration,
+                len(tool_activity),
+                _format_exc_types(exc),
+            )
             yield format_sse(
                 "error",
                 {"code": "internal_server_error", "message": "An unexpected internal error occurred."},
@@ -373,13 +429,29 @@ class GenieAgentService:
         if conv.checkout_state == CheckoutState.AWAITING_CONFIRMATION.value and turn_status == "completed":
             turn_status = "awaiting_confirmation"
 
-        self._conv_mgr.append_message(
-            conversation=conv,
-            role="assistant",
-            content=final_text,
-            tool_activity=tool_activity,
-        )
-        self._db.commit()
+        try:
+            self._conv_mgr.append_message(
+                conversation=conv,
+                role="assistant",
+                content=final_text,
+                tool_activity=tool_activity,
+            )
+            self._db.commit()
+        except Exception as exc:
+            self._db.rollback()
+            logger.error(
+                "Failed persisting stream_chat response conv_id=%s iteration=%d tool_count=%d exc=%s",
+                conv.id,
+                iteration,
+                len(tool_activity),
+                _format_exc_types(exc),
+            )
+            yield format_sse(
+                "error",
+                {"code": "internal_server_error", "message": "An unexpected internal error occurred."},
+            )
+            yield format_sse("done", {"status": "error", "conversation_id": str(conv.id)})
+            return
 
         yield format_sse(
             "assistant_message",

@@ -77,6 +77,15 @@ def is_within_open_hours(open_hours: str, current_time: time) -> bool:
     return current_time >= open_time or current_time < close_time
 
 
+def get_current_ist_time() -> datetime:
+    """Return the current ``Asia/Kolkata`` wall-clock timestamp.
+
+    Centralized so automated tests can inject a deterministic IST clock
+    without modifying production opening-hours behavior.
+    """
+    return datetime.now(IST_TZ)
+
+
 def check_restaurant_availability(
     *,
     is_open: bool,
@@ -84,7 +93,7 @@ def check_restaurant_availability(
     now: datetime | None = None,
 ) -> AvailabilityStatus:
     """Evaluate restaurant availability in ``Asia/Kolkata`` local time."""
-    ist_now = (now.astimezone(IST_TZ) if now is not None else datetime.now(IST_TZ))
+    ist_now = now.astimezone(IST_TZ) if now is not None else get_current_ist_time()
     if not is_open:
         return AvailabilityStatus(
             is_available=False,
