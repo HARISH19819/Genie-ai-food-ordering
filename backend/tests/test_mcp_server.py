@@ -16,6 +16,7 @@ import uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from pathlib import Path
 
 import anyio
 import httpx
@@ -26,7 +27,6 @@ from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 from sqlalchemy import create_engine, delete, event, func, select
 from sqlalchemy.orm import Session, sessionmaker
-from sqlalchemy.pool import StaticPool
 
 from app.core.config import get_settings
 from app.core.constants import MCP_TOOL_NAMES
@@ -106,20 +106,22 @@ def _find_dish(factory, *, restaurant_id: str, veg_type: str, has_allergen: str 
 
 
 @pytest.fixture
-def sqlite_mcp_env(monkeypatch: pytest.MonkeyPatch):
-    """Isolated seeded SQLite DB + real Uvicorn Streamable HTTP MCP server."""
+def sqlite_mcp_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    """Isolated seeded file-based WAL SQLite DB + real Uvicorn Streamable HTTP MCP server."""
     settings = get_settings()
     monkeypatch.setattr(settings, "jwt_secret_key", TEST_JWT_SECRET)
 
+    db_path = tmp_path / "test_mcp.db"
     engine = create_engine(
-        "sqlite:///:memory:",
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
+        f"sqlite:///{db_path.as_posix()}",
+        connect_args={"check_same_thread": False, "timeout": 5.0},
     )
 
     @event.listens_for(engine, "connect")
     def set_sqlite_pragma(dbapi_conn, _conn_record) -> None:
         cursor = dbapi_conn.cursor()
+        cursor.execute("PRAGMA journal_mode=WAL")
+        cursor.execute("PRAGMA busy_timeout=5000")
         cursor.execute("PRAGMA foreign_keys=ON")
         cursor.close()
 
