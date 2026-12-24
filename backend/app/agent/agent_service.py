@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
+import random
 import threading
 import uuid
 from collections.abc import AsyncIterator, Callable
@@ -19,6 +21,7 @@ from app.agent.gemini_client import (
     build_function_response_content,
     build_model_content,
     build_user_content,
+    is_retryable_gemini_error,
 )
 from app.agent.intent_parser import (
     is_explicit_confirmation,
@@ -50,6 +53,51 @@ def _format_exc_types(exc: BaseException) -> str:
         inner = ",".join(_format_exc_types(sub) for sub in exc.exceptions)
         return f"{type(exc).__name__}[{inner}]"
     return type(exc).__name__
+
+
+def _collect_app_error_leaves(exc: BaseException) -> list[AppError] | None:
+    """Collect leaf AppErrors if and only if every leaf in ``exc`` is an AppError."""
+    if isinstance(exc, AppError):
+        return [exc]
+    if isinstance(exc, BaseExceptionGroup) and exc.exceptions:
+        leaves: list[AppError] = []
+        for sub in exc.exceptions:
+            sub_leaves = _collect_app_error_leaves(sub)
+            if sub_leaves is None:
+                return None
+            leaves.extend(sub_leaves)
+        return leaves
+    return None
+
+
+def _unwrap_single_app_error(exc: BaseException) -> AppError | None:
+    """Unwrap nested AnyIO/TaskGroup ExceptionGroups strictly when all leaves share one AppError cause.
+
+    Never masks mixed ExceptionGroups containing unrelated exceptions or conflicting error codes.
+    """
+    leaves = _collect_app_error_leaves(exc)
+    if not leaves:
+        return None
+    first = leaves[0]
+    first_sig = (type(first), first.code)
+    if all((type(leaf), leaf.code) == first_sig for leaf in leaves[1:]):
+        return first
+    return None
+
+
+_GEMINI_MAX_ATTEMPTS = 3
+_GEMINI_RETRY_BASE_DELAY_SECONDS = 0.4
+_GEMINI_RETRY_MAX_DELAY_SECONDS = 1.6
+_PARTIAL_STREAM_RECOVERY_NOTE = (
+    "\n\n*(I hit a temporary issue with the AI service before finishing that reply. "
+    "Please send your message again.)*"
+)
+
+
+def _gemini_retry_delay(attempt: int) -> float:
+    """Return bounded exponential backoff delay with jitter for retry ``attempt`` (1-indexed)."""
+    base = min(_GEMINI_RETRY_MAX_DELAY_SECONDS, _GEMINI_RETRY_BASE_DELAY_SECONDS * (2 ** (attempt - 1)))
+    return base * (0.75 + random.random() * 0.5)
 
 _concurrency_lock = threading.Lock()
 _active_chat_users: set[uuid.UUID] = set()
@@ -123,6 +171,25 @@ def _build_post_mutation_recovery_message(tool_activity: list[ToolActivityItem])
         f"Your order update completed ({latest.summary}), but I hit a temporary error "
         "finishing my reply. Please check your Orders page to confirm the latest status."
     )
+
+
+def _build_stream_recovery_message(
+    tool_activity: list[ToolActivityItem],
+    partial_text: str,
+) -> tuple[str | None, bool]:
+    """Build recovery message preferring post-mutation safety text over partial text alone.
+
+    Returns ``(recovery_message_or_none, has_succeeded_mutation)``.
+    """
+    cleaned_partial = partial_text.strip()
+    mutation_msg = _build_post_mutation_recovery_message(tool_activity)
+    if mutation_msg is not None:
+        if cleaned_partial:
+            return f"{cleaned_partial}\n\n{mutation_msg}", True
+        return mutation_msg, True
+    if cleaned_partial:
+        return f"{cleaned_partial}{_PARTIAL_STREAM_RECOVERY_NOTE}", False
+    return None, False
 
 
 def format_sse(event: str, data: dict[str, Any]) -> str:
@@ -278,6 +345,17 @@ class GenieAgentService:
         except AppError:
             raise
         except Exception as exc:
+            unwrapped = _unwrap_single_app_error(exc)
+            if unwrapped is not None:
+                logger.warning(
+                    "Run chat unwrapped AppError conv_id=%s iteration=%d tool_count=%d code=%s exc=%s",
+                    conv.id,
+                    iteration,
+                    len(tool_activity),
+                    unwrapped.code,
+                    _format_exc_types(exc),
+                )
+                raise unwrapped from exc
             logger.error(
                 "Unhandled run_chat error conv_id=%s iteration=%d tool_count=%d exc=%s",
                 conv.id,
@@ -399,6 +477,7 @@ class GenieAgentService:
 
         tool_activity: list[ToolActivityItem] = []
         final_text = ""
+        partial_stream_text = ""
         turn_status = "completed"
 
         slot_acquired = False
@@ -420,18 +499,45 @@ class GenieAgentService:
                     system_prompt = self._build_prompt(conv, user)
                     accumulated_text: list[str] = []
                     requested_calls = []
+                    partial_stream_text = ""
 
-                    async for chunk in gemini.stream_turn(
-                        system_instruction=system_prompt,
-                        contents=contents,
-                        tools=tools,
-                    ):
-                        if chunk.text_delta:
-                            safe_delta = redact_secrets(chunk.text_delta)
-                            accumulated_text.append(safe_delta)
-                            yield format_sse("assistant_delta", {"delta": safe_delta})
-                        if chunk.function_calls:
-                            requested_calls.extend(chunk.function_calls)
+                    for attempt in range(1, _GEMINI_MAX_ATTEMPTS + 1):
+                        try:
+                            async for chunk in gemini.stream_turn(
+                                system_instruction=system_prompt,
+                                contents=contents,
+                                tools=tools,
+                            ):
+                                if chunk.text_delta:
+                                    safe_delta = redact_secrets(chunk.text_delta)
+                                    accumulated_text.append(safe_delta)
+                                    partial_stream_text = "".join(accumulated_text)
+                                    yield format_sse("assistant_delta", {"delta": safe_delta})
+                                if chunk.function_calls:
+                                    requested_calls.extend(chunk.function_calls)
+                            break
+                        except Exception as stream_exc:
+                            app_err = _unwrap_single_app_error(stream_exc)
+                            if (
+                                app_err is not None
+                                and is_retryable_gemini_error(app_err)
+                                and not accumulated_text
+                                and not requested_calls
+                                and attempt < _GEMINI_MAX_ATTEMPTS
+                            ):
+                                delay_s = _gemini_retry_delay(attempt)
+                                logger.warning(
+                                    "Retrying stream_turn conv_id=%s iteration=%d attempt=%d/%d code=%s delay_s=%.2f",
+                                    conv_id_str,
+                                    iteration,
+                                    attempt,
+                                    _GEMINI_MAX_ATTEMPTS,
+                                    app_err.code,
+                                    delay_s,
+                                )
+                                await asyncio.sleep(delay_s)
+                                continue
+                            raise
 
                     if not requested_calls:
                         final_text = "".join(accumulated_text).strip() or "I'm ready to help with your order."
@@ -464,50 +570,35 @@ class GenieAgentService:
                         "I reached the maximum number of tool steps for this turn. "
                         "Please let me know how you'd like to continue."
                     )
-        except AppError as exc:
-            recovery_msg = _build_post_mutation_recovery_message(tool_activity)
-            if recovery_msg is not None:
-                # Snapshot ORM values before rollback can expire attributes on conv.
-                checkout_state = conv.checkout_state
-                requires_high_value = bool(conv.pending_requires_high_value_confirm)
-                self._persist_recovery_message(
-                    conv=conv,
-                    conv_id_str=conv_id_str,
-                    recovery_msg=recovery_msg,
-                    tool_activity=tool_activity,
-                )
-                yield format_sse(
-                    "assistant_message",
-                    {
-                        "conversation_id": conv_id_str,
-                        "response": recovery_msg,
-                        "checkout_state": checkout_state,
-                        "requires_high_value_confirm": requires_high_value,
-                        "tool_activity": [item.model_dump() for item in tool_activity],
-                    },
-                )
-            yield format_sse(
-                "error",
-                {
-                    "code": exc.code,
-                    "message": (
-                        "Response interrupted after completing your action."
-                        if recovery_msg is not None
-                        else exc.message
-                    ),
-                },
-            )
-            yield format_sse("done", {"status": "error", "conversation_id": conv_id_str})
-            return
         except Exception as exc:
-            logger.error(
-                "Unhandled stream_chat error conv_id=%s iteration=%d tool_count=%d exc=%s",
-                conv_id_str,
-                iteration,
-                len(tool_activity),
-                _format_exc_types(exc),
+            unwrapped = _unwrap_single_app_error(exc)
+            if unwrapped is not None:
+                if isinstance(exc, BaseExceptionGroup):
+                    logger.warning(
+                        "Stream chat unwrapped AppError conv_id=%s iteration=%d tool_count=%d code=%s exc=%s",
+                        conv_id_str,
+                        iteration,
+                        len(tool_activity),
+                        unwrapped.code,
+                        _format_exc_types(exc),
+                    )
+                err_code = unwrapped.code
+                err_message = unwrapped.message
+            else:
+                logger.error(
+                    "Unhandled stream_chat error conv_id=%s iteration=%d tool_count=%d exc=%s",
+                    conv_id_str,
+                    iteration,
+                    len(tool_activity),
+                    _format_exc_types(exc),
+                )
+                err_code = "internal_server_error"
+                err_message = "An unexpected internal error occurred."
+
+            recovery_msg, has_mutation = _build_stream_recovery_message(
+                tool_activity,
+                partial_stream_text,
             )
-            recovery_msg = _build_post_mutation_recovery_message(tool_activity)
             if recovery_msg is not None:
                 # Snapshot ORM values before rollback can expire attributes on conv.
                 checkout_state = conv.checkout_state
@@ -528,16 +619,17 @@ class GenieAgentService:
                         "tool_activity": [item.model_dump() for item in tool_activity],
                     },
                 )
+                client_err_msg = (
+                    "Response interrupted after completing your action."
+                    if has_mutation
+                    else "AI response was interrupted before completion."
+                )
+            else:
+                client_err_msg = err_message
+
             yield format_sse(
                 "error",
-                {
-                    "code": "internal_server_error",
-                    "message": (
-                        "Response interrupted after completing your action."
-                        if recovery_msg is not None
-                        else "An unexpected internal error occurred."
-                    ),
-                },
+                {"code": err_code, "message": client_err_msg},
             )
             yield format_sse("done", {"status": "error", "conversation_id": conv_id_str})
             return

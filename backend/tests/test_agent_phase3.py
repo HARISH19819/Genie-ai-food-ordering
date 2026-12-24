@@ -17,6 +17,7 @@ from collections.abc import AsyncIterator
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 
 import anyio
@@ -26,7 +27,6 @@ import uvicorn
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, delete, event, func, select
 from sqlalchemy.orm import Session, sessionmaker
-from sqlalchemy.pool import StaticPool
 
 from app.agent.agent_service import GenieAgentService
 from app.agent.gemini_client import (
@@ -168,20 +168,22 @@ def _find_dish(factory, *, restaurant_id: str, veg_type: str, has_allergen: str 
 
 
 @pytest.fixture
-def phase3_env(monkeypatch: pytest.MonkeyPatch):
+def phase3_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     settings = get_settings()
     monkeypatch.setattr(settings, "jwt_secret_key", TEST_JWT_SECRET)
     monkeypatch.setattr(settings, "gemini_api_key", "CHANGE_ME")
 
+    db_path = tmp_path / "test_agent_phase3.db"
     engine = create_engine(
-        "sqlite:///:memory:",
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
+        f"sqlite:///{db_path.as_posix()}",
+        connect_args={"check_same_thread": False, "timeout": 5.0},
     )
 
     @event.listens_for(engine, "connect")
     def set_sqlite_pragma(dbapi_conn, _conn_record) -> None:
         cursor = dbapi_conn.cursor()
+        cursor.execute("PRAGMA journal_mode=WAL")
+        cursor.execute("PRAGMA busy_timeout=5000")
         cursor.execute("PRAGMA foreign_keys=ON")
         cursor.close()
 

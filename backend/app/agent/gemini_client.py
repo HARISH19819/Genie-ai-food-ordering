@@ -22,9 +22,18 @@ from google.genai import types
 
 from app.agent.mcp_client import MCPToolDefinition
 from app.core.config import get_settings
-from app.core.exceptions import ServiceUnavailableError
+from app.core.exceptions import AppError, ServiceUnavailableError
 
 logger = logging.getLogger(__name__)
+
+RETRYABLE_GEMINI_ERROR_CODES = frozenset(
+    {"gemini_overloaded", "gemini_rate_limited", "gemini_timeout"}
+)
+
+
+def is_retryable_gemini_error(exc: AppError) -> bool:
+    """Return True strictly for transient Gemini availability/rate/timeout errors."""
+    return exc.code in RETRYABLE_GEMINI_ERROR_CODES
 
 
 @dataclass(frozen=True)
@@ -138,32 +147,43 @@ def _extract_calls_and_text(response: Any) -> ModelTurnResult:
 def _translate_genai_error(exc: Exception) -> ServiceUnavailableError:
     if isinstance(exc, ServiceUnavailableError):
         return exc
+    status: int | None = None
     if isinstance(exc, genai_errors.APIError):
-        status = getattr(exc, "code", None)
+        raw_status = getattr(exc, "code", None)
+        status = int(raw_status) if isinstance(raw_status, int) else None
         if status == 429:
-            return ServiceUnavailableError(
+            translated = ServiceUnavailableError(
                 "Gemini API rate limit reached. Please retry shortly.",
                 code="gemini_rate_limited",
             )
-        if status in {500, 502, 503, 504}:
-            return ServiceUnavailableError(
+        elif status in {500, 502, 503, 504}:
+            translated = ServiceUnavailableError(
                 "Gemini API is temporarily unavailable.",
                 code="gemini_overloaded",
             )
-        return ServiceUnavailableError(
-            "Gemini API request failed.",
-            code="gemini_api_error",
-            details={"status_code": status} if status else None,
-        )
-    if isinstance(exc, TimeoutError):
-        return ServiceUnavailableError(
+        else:
+            translated = ServiceUnavailableError(
+                "Gemini API request failed.",
+                code="gemini_api_error",
+                details={"status_code": status} if status else None,
+            )
+    elif isinstance(exc, TimeoutError):
+        translated = ServiceUnavailableError(
             "Gemini API request timed out.",
             code="gemini_timeout",
         )
-    return ServiceUnavailableError(
-        "Failed to communicate with Gemini API.",
-        code="gemini_error",
+    else:
+        translated = ServiceUnavailableError(
+            "Failed to communicate with Gemini API.",
+            code="gemini_error",
+        )
+    logger.warning(
+        "Gemini API error code=%s status_code=%s exc=%s",
+        translated.code,
+        status,
+        type(exc).__name__,
     )
+    return translated
 
 
 def _log_usage_metadata(model: str, response: Any) -> None:
