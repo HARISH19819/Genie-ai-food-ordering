@@ -20,6 +20,7 @@ from app.agent.gemini_client import (
     GoogleGeminiClient,
     build_function_response_content,
     build_model_content,
+    build_model_turn_content,
     build_user_content,
     is_retryable_gemini_error,
 )
@@ -499,6 +500,8 @@ class GenieAgentService:
                     system_prompt = self._build_prompt(conv, user)
                     accumulated_text: list[str] = []
                     requested_calls = []
+                    streamed_raw_contents: list[Any] = []
+                    streamed_raw_parts: list[Any] = []
                     partial_stream_text = ""
 
                     for attempt in range(1, _GEMINI_MAX_ATTEMPTS + 1):
@@ -515,6 +518,10 @@ class GenieAgentService:
                                     yield format_sse("assistant_delta", {"delta": safe_delta})
                                 if chunk.function_calls:
                                     requested_calls.extend(chunk.function_calls)
+                                if chunk.raw_content is not None:
+                                    streamed_raw_contents.append(chunk.raw_content)
+                                if chunk.raw_parts:
+                                    streamed_raw_parts.extend(chunk.raw_parts)
                             break
                         except Exception as stream_exc:
                             app_err = _unwrap_single_app_error(stream_exc)
@@ -535,6 +542,8 @@ class GenieAgentService:
                                     app_err.code,
                                     delay_s,
                                 )
+                                streamed_raw_contents.clear()
+                                streamed_raw_parts.clear()
                                 await asyncio.sleep(delay_s)
                                 continue
                             raise
@@ -543,8 +552,14 @@ class GenieAgentService:
                         final_text = "".join(accumulated_text).strip() or "I'm ready to help with your order."
                         break
 
-                    if accumulated_text:
-                        contents.append(build_model_content("".join(accumulated_text)))
+                    contents.append(
+                        build_model_turn_content(
+                            raw_contents=streamed_raw_contents,
+                            raw_parts=streamed_raw_parts,
+                            fallback_text="".join(accumulated_text),
+                            function_calls=requested_calls,
+                        )
+                    )
 
                     fn_responses: list[tuple[str, dict[str, Any]]] = []
                     for call in requested_calls:

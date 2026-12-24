@@ -60,6 +60,7 @@ class ModelStreamChunk:
     text_delta: str = ""
     function_calls: list[ModelFunctionCall] = field(default_factory=list)
     raw_parts: list[Any] = field(default_factory=list)
+    raw_content: Any | None = None
 
 
 class GeminiClientProtocol(Protocol):
@@ -314,6 +315,7 @@ class GoogleGeminiClient:
                     text_delta="".join(delta_parts),
                     function_calls=calls,
                     raw_parts=parts,
+                    raw_content=content,
                 )
             if last_chunk is not None:
                 _log_usage_metadata(self._model, last_chunk)
@@ -327,6 +329,26 @@ def build_user_content(text: str) -> types.Content:
 
 def build_model_content(text: str) -> types.Content:
     return types.Content(role="model", parts=[types.Part.from_text(text=text)])
+
+
+def build_model_turn_content(
+    *,
+    raw_contents: list[Any],
+    raw_parts: list[Any],
+    fallback_text: str,
+    function_calls: list[ModelFunctionCall],
+) -> types.Content:
+    """Preserve original SDK model ``Content``/``Part`` metadata (incl. thought signatures)."""
+    if len(raw_contents) == 1 and raw_contents[0] is not None:
+        return raw_contents[0]
+    if raw_parts:
+        return types.Content(role="model", parts=list(raw_parts))
+    parts: list[types.Part] = []
+    if fallback_text:
+        parts.append(types.Part.from_text(text=fallback_text))
+    for call in function_calls:
+        parts.append(types.Part.from_function_call(name=call.name, args=dict(call.args)))
+    return types.Content(role="model", parts=parts)
 
 
 def build_function_response_content(

@@ -8,6 +8,7 @@ confirmation belonging to the current conversation and user.
 
 from __future__ import annotations
 
+import json
 import logging
 import time
 from datetime import datetime
@@ -44,6 +45,14 @@ class ToolExecutionOutcome:
         self.activity = activity
 
 
+_DEDUPED_DISCOVERY_TOOLS = frozenset({"search_restaurants", "get_menu"})
+
+
+def _canonical_tool_args(args: dict[str, Any]) -> str:
+    """Serialize tool arguments deterministically for exact per-turn duplicate detection."""
+    return json.dumps(args, sort_keys=True, separators=(",", ":"), default=str)
+
+
 class MCPToolExecutor:
     """Validates and dispatches Gemini tool requests through ``GenieMCPClient``."""
 
@@ -60,6 +69,7 @@ class MCPToolExecutor:
         self._conv = conversation
         self._conv_mgr = conversation_manager
         self._placed_order_in_turn = False
+        self._seen_discovery_calls: set[tuple[str, str]] = set()
 
     def _blocked(self, tool_name: str, code: str, message: str, start: float) -> ToolExecutionOutcome:
         duration_ms = max(0, int((time.perf_counter() - start) * 1000))
@@ -89,6 +99,18 @@ class MCPToolExecutor:
 
         # Strip any attempted user_id injection defensively.
         sanitized_args = {k: v for k, v in (args or {}).items() if k != "user_id"}
+
+        # Block exact duplicate read-only discovery calls within the same user turn.
+        discovery_key: tuple[str, str] | None = None
+        if name in _DEDUPED_DISCOVERY_TOOLS:
+            discovery_key = (name, _canonical_tool_args(sanitized_args))
+            if discovery_key in self._seen_discovery_calls:
+                return self._blocked(
+                    name,
+                    "duplicate_tool_call",
+                    "You already ran this exact query in this turn. Use the previous result and respond to the user.",
+                    start,
+                )
 
         # Deterministic checkout confirmation state machine guards for place_order.
         if name == "place_order":
@@ -171,6 +193,8 @@ class MCPToolExecutor:
             )
 
         duration_ms = max(0, int((time.perf_counter() - start) * 1000))
+        if discovery_key is not None:
+            self._seen_discovery_calls.add(discovery_key)
         self._apply_state_transition(name, mcp_result)
 
         response_payload = (
