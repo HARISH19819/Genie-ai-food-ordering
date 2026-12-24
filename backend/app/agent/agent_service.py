@@ -92,6 +92,39 @@ def _release_chat_slot(user_id: uuid.UUID) -> None:
             _active_global_chats = max(0, _active_global_chats - 1)
 
 
+_MUTATING_TOOLS = frozenset({"add_to_cart", "place_order", "cancel_order"})
+
+
+def _build_post_mutation_recovery_message(tool_activity: list[ToolActivityItem]) -> str | None:
+    """Return an accurate user-facing recovery message if a mutating tool already succeeded.
+
+    Prevents misleading generic failures after ``add_to_cart``, ``place_order``, or
+    ``cancel_order`` already committed to the database.
+    """
+    succeeded = [
+        item
+        for item in tool_activity
+        if item.tool_name in _MUTATING_TOOLS and item.status == "success"
+    ]
+    if not succeeded:
+        return None
+    latest = succeeded[-1]
+    if latest.tool_name == "add_to_cart":
+        return (
+            f"Your cart was updated ({latest.summary}), but I hit a temporary error "
+            "finishing my reply. Please check your cart before adding the item again."
+        )
+    if latest.tool_name == "place_order":
+        return (
+            f"Your order was already placed ({latest.summary}), but I hit a temporary error "
+            "finishing my reply. Please check your Orders page before placing another order."
+        )
+    return (
+        f"Your order update completed ({latest.summary}), but I hit a temporary error "
+        "finishing my reply. Please check your Orders page to confirm the latest status."
+    )
+
+
 def format_sse(event: str, data: dict[str, Any]) -> str:
     """Format a Server-Sent Event frame."""
     return f"event: {event}\ndata: {json.dumps(data)}\n\n"
@@ -287,6 +320,30 @@ class GenieAgentService:
             tool_activity=tool_activity,
         )
 
+    def _persist_recovery_message(
+        self,
+        *,
+        conv: Conversation,
+        conv_id_str: str,
+        recovery_msg: str,
+        tool_activity: list[ToolActivityItem],
+    ) -> None:
+        try:
+            self._conv_mgr.append_message(
+                conversation=conv,
+                role="assistant",
+                content=recovery_msg,
+                tool_activity=tool_activity,
+            )
+            self._db.commit()
+        except Exception as persist_exc:
+            self._db.rollback()
+            logger.error(
+                "Failed persisting post-mutation recovery message conv_id=%s exc=%s",
+                conv_id_str,
+                _format_exc_types(persist_exc),
+            )
+
     async def stream_chat(
         self,
         *,
@@ -296,9 +353,11 @@ class GenieAgentService:
     ) -> AsyncIterator[str]:
         """Yield real Server-Sent Events using Gemini streaming + MCP tool events."""
         settings = get_settings()
+        # Capture UUID up front so rollback() in error paths cannot trigger a lazy load in finally.
+        user_id = user.id
         try:
             conv = self._conv_mgr.get_or_create_conversation(
-                user_id=user.id,
+                user_id=user_id,
                 conversation_id=payload.conversation_id,
                 initial_title=payload.message,
             )
@@ -325,16 +384,17 @@ class GenieAgentService:
             yield format_sse("done", {"status": "error"})
             return
 
+        conv_id_str = str(conv.id)
         yield format_sse(
             "conversation_started",
-            {"conversation_id": str(conv.id), "checkout_state": conv.checkout_state},
+            {"conversation_id": conv_id_str, "checkout_state": conv.checkout_state},
         )
 
         try:
             gemini = self._get_gemini()
         except AppError as exc:
             yield format_sse("error", {"code": exc.code, "message": exc.message})
-            yield format_sse("done", {"status": "error", "conversation_id": str(conv.id)})
+            yield format_sse("done", {"status": "error", "conversation_id": conv_id_str})
             return
 
         tool_activity: list[ToolActivityItem] = []
@@ -344,7 +404,7 @@ class GenieAgentService:
         slot_acquired = False
         iteration = 0
         try:
-            _acquire_chat_slot(user.id, settings.genie_max_concurrent_requests)
+            _acquire_chat_slot(user_id, settings.genie_max_concurrent_requests)
             slot_acquired = True
             async with self._open_mcp(bearer_token) as mcp_client:
                 tools = await mcp_client.discover_tools()
@@ -405,26 +465,85 @@ class GenieAgentService:
                         "Please let me know how you'd like to continue."
                     )
         except AppError as exc:
-            yield format_sse("error", {"code": exc.code, "message": exc.message})
-            yield format_sse("done", {"status": "error", "conversation_id": str(conv.id)})
+            recovery_msg = _build_post_mutation_recovery_message(tool_activity)
+            if recovery_msg is not None:
+                # Snapshot ORM values before rollback can expire attributes on conv.
+                checkout_state = conv.checkout_state
+                requires_high_value = bool(conv.pending_requires_high_value_confirm)
+                self._persist_recovery_message(
+                    conv=conv,
+                    conv_id_str=conv_id_str,
+                    recovery_msg=recovery_msg,
+                    tool_activity=tool_activity,
+                )
+                yield format_sse(
+                    "assistant_message",
+                    {
+                        "conversation_id": conv_id_str,
+                        "response": recovery_msg,
+                        "checkout_state": checkout_state,
+                        "requires_high_value_confirm": requires_high_value,
+                        "tool_activity": [item.model_dump() for item in tool_activity],
+                    },
+                )
+            yield format_sse(
+                "error",
+                {
+                    "code": exc.code,
+                    "message": (
+                        "Response interrupted after completing your action."
+                        if recovery_msg is not None
+                        else exc.message
+                    ),
+                },
+            )
+            yield format_sse("done", {"status": "error", "conversation_id": conv_id_str})
             return
         except Exception as exc:
             logger.error(
                 "Unhandled stream_chat error conv_id=%s iteration=%d tool_count=%d exc=%s",
-                conv.id,
+                conv_id_str,
                 iteration,
                 len(tool_activity),
                 _format_exc_types(exc),
             )
+            recovery_msg = _build_post_mutation_recovery_message(tool_activity)
+            if recovery_msg is not None:
+                # Snapshot ORM values before rollback can expire attributes on conv.
+                checkout_state = conv.checkout_state
+                requires_high_value = bool(conv.pending_requires_high_value_confirm)
+                self._persist_recovery_message(
+                    conv=conv,
+                    conv_id_str=conv_id_str,
+                    recovery_msg=recovery_msg,
+                    tool_activity=tool_activity,
+                )
+                yield format_sse(
+                    "assistant_message",
+                    {
+                        "conversation_id": conv_id_str,
+                        "response": recovery_msg,
+                        "checkout_state": checkout_state,
+                        "requires_high_value_confirm": requires_high_value,
+                        "tool_activity": [item.model_dump() for item in tool_activity],
+                    },
+                )
             yield format_sse(
                 "error",
-                {"code": "internal_server_error", "message": "An unexpected internal error occurred."},
+                {
+                    "code": "internal_server_error",
+                    "message": (
+                        "Response interrupted after completing your action."
+                        if recovery_msg is not None
+                        else "An unexpected internal error occurred."
+                    ),
+                },
             )
-            yield format_sse("done", {"status": "error", "conversation_id": str(conv.id)})
+            yield format_sse("done", {"status": "error", "conversation_id": conv_id_str})
             return
         finally:
             if slot_acquired:
-                _release_chat_slot(user.id)
+                _release_chat_slot(user_id)
 
         if conv.checkout_state == CheckoutState.AWAITING_CONFIRMATION.value and turn_status == "completed":
             turn_status = "awaiting_confirmation"
@@ -441,22 +560,26 @@ class GenieAgentService:
             self._db.rollback()
             logger.error(
                 "Failed persisting stream_chat response conv_id=%s iteration=%d tool_count=%d exc=%s",
-                conv.id,
+                conv_id_str,
                 iteration,
                 len(tool_activity),
                 _format_exc_types(exc),
             )
+            recovery_msg = _build_post_mutation_recovery_message(tool_activity)
             yield format_sse(
                 "error",
-                {"code": "internal_server_error", "message": "An unexpected internal error occurred."},
+                {
+                    "code": "internal_server_error",
+                    "message": recovery_msg or "An unexpected internal error occurred.",
+                },
             )
-            yield format_sse("done", {"status": "error", "conversation_id": str(conv.id)})
+            yield format_sse("done", {"status": "error", "conversation_id": conv_id_str})
             return
 
         yield format_sse(
             "assistant_message",
             {
-                "conversation_id": str(conv.id),
+                "conversation_id": conv_id_str,
                 "response": final_text,
                 "checkout_state": conv.checkout_state,
                 "requires_high_value_confirm": bool(conv.pending_requires_high_value_confirm),
@@ -467,7 +590,7 @@ class GenieAgentService:
             "done",
             {
                 "status": turn_status,
-                "conversation_id": str(conv.id),
+                "conversation_id": conv_id_str,
                 "checkout_state": conv.checkout_state,
             },
         )

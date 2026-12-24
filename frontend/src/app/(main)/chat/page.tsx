@@ -32,6 +32,7 @@ interface LocalMessage {
   role: "user" | "assistant";
   content: string;
   tool_activity: ToolActivityItem[];
+  interrupted?: boolean;
 }
 
 interface ActiveTool {
@@ -215,28 +216,32 @@ export default function ChatPage() {
           const msg = String(evt.data.message || "An error occurred while chatting with Genie.");
           setError(msg);
           setMessages((prev) =>
-            prev.map((m) =>
-              m.id === assistantMsgId && !m.content ? { ...m, content: msg } : m,
-            ),
+            prev.flatMap((m) => {
+              if (m.id !== assistantMsgId || m.content) return [m];
+              if (m.tool_activity.length > 0) return [{ ...m, interrupted: true }];
+              return [];
+            }),
           );
         }
       });
 
-      if (shouldRefreshCart) {
-        void refreshCart();
-      }
       void loadConversations();
     } catch (err) {
       if ((err as Error).name !== "AbortError") {
         const msg = err instanceof Error ? err.message : "Chat stream interrupted.";
         setError(msg);
         setMessages((prev) =>
-          prev.map((m) =>
-            m.id === assistantMsgId && !m.content ? { ...m, content: msg } : m,
-          ),
+          prev.flatMap((m) => {
+            if (m.id !== assistantMsgId || m.content) return [m];
+            if (m.tool_activity.length > 0) return [{ ...m, interrupted: true }];
+            return [];
+          }),
         );
       }
     } finally {
+      if (shouldRefreshCart) {
+        void refreshCart();
+      }
       setActiveTools([]);
       setStreaming(false);
     }
@@ -394,26 +399,28 @@ export default function ChatPage() {
                 </div>
               )}
 
-              <div
-                className={`max-w-[85%] rounded-2xl px-4 py-3 text-sm leading-relaxed ${
-                  msg.role === "user"
-                    ? "whitespace-pre-wrap bg-zinc-900 text-white"
-                    : "border border-stone-200 bg-stone-50/70 text-zinc-800"
-                }`}
-              >
-                {msg.content ? (
-                  msg.role === "assistant" ? (
-                    <MarkdownText content={msg.content} />
+              {(msg.content || !msg.interrupted) && (
+                <div
+                  className={`max-w-[85%] rounded-2xl px-4 py-3 text-sm leading-relaxed ${
+                    msg.role === "user"
+                      ? "whitespace-pre-wrap bg-zinc-900 text-white"
+                      : "border border-stone-200 bg-stone-50/70 text-zinc-800"
+                  }`}
+                >
+                  {msg.content ? (
+                    msg.role === "assistant" ? (
+                      <MarkdownText content={msg.content} />
+                    ) : (
+                      msg.content
+                    )
                   ) : (
-                    msg.content
-                  )
-                ) : (
-                  <span className="inline-flex items-center gap-2 text-zinc-400">
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                    Thinking...
-                  </span>
-                )}
-              </div>
+                    <span className="inline-flex items-center gap-2 text-zinc-400">
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                      Thinking...
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
           ))}
 
