@@ -52,6 +52,37 @@ SIMULATOR_NEXT_STATUS: dict[OrderStatus, OrderStatus] = {
     OrderStatus.PREPARING: OrderStatus.OUT_FOR_DELIVERY,
     OrderStatus.OUT_FOR_DELIVERY: OrderStatus.DELIVERED,
 }
+_SIMULATED_MILESTONES: tuple[tuple[OrderStatus, float, str], ...] = (
+    (OrderStatus.ACCEPTED, 0.10, "Simulated update: Restaurant accepted your order."),
+    (OrderStatus.PREPARING, 0.25, "Simulated update: Kitchen is preparing your order."),
+    (OrderStatus.OUT_FOR_DELIVERY, 0.65, "Simulated update: Order is out for delivery."),
+    (OrderStatus.DELIVERED, 1.00, "Simulated update: Order delivered at expected delivery time."),
+)
+_LIFECYCLE_INDEX: dict[OrderStatus, int] = {
+    OrderStatus.PLACED: 0,
+    OrderStatus.ACCEPTED: 1,
+    OrderStatus.PREPARING: 2,
+    OrderStatus.OUT_FOR_DELIVERY: 3,
+    OrderStatus.DELIVERED: 4,
+}
+
+
+def compute_simulated_milestones(
+    created_at: datetime,
+    eta_minutes: int,
+) -> list[tuple[OrderStatus, datetime, str]]:
+    """Return deterministic, monotonically ordered simulated status milestones from ETA."""
+    base = _as_utc(created_at)
+    total_seconds = max(60.0, float(max(eta_minutes, 1)) * 60.0)
+    prev_ts = base
+    milestones: list[tuple[OrderStatus, datetime, str]] = []
+    for status, fraction, note in _SIMULATED_MILESTONES:
+        ts = base + timedelta(seconds=total_seconds * fraction)
+        if ts <= prev_ts:
+            ts = prev_ts + timedelta(seconds=1)
+        prev_ts = ts
+        milestones.append((status, ts, note))
+    return milestones
 
 
 def _as_utc(dt: datetime) -> datetime:
@@ -314,6 +345,46 @@ class OrderService:
         assert placed is not None
         return self._serialize_order(placed)
 
+    def _sync_simulated_progress(self, orders: list[Order], *, now: datetime | None = None) -> bool:
+        """Advance active orders through any due ETA-based simulated milestones.
+
+        Never touches ``CANCELLED`` or ``DELIVERED`` orders. Returns True when at
+        least one order was updated and committed.
+        """
+        current_time = _as_utc(now) if now is not None else datetime.now(timezone.utc)
+        changed = False
+        for order in orders:
+            current_status = OrderStatus(order.status)
+            if current_status in {OrderStatus.CANCELLED, OrderStatus.DELIVERED}:
+                continue
+            current_idx = _LIFECYCLE_INDEX[current_status]
+            milestones = compute_simulated_milestones(order.created_at, order.eta_minutes)
+            for target_status, due_at, note in milestones:
+                if _LIFECYCLE_INDEX[target_status] <= current_idx:
+                    continue
+                if current_time < due_at:
+                    break
+                if target_status not in ALLOWED_ORDER_TRANSITIONS[current_status]:
+                    break
+                ev = OrderStatusEvent(
+                    order_id=order.id,
+                    from_status=current_status.value,
+                    to_status=target_status.value,
+                    actor_type=OrderActorType.SYSTEM.value,
+                    note=note,
+                    created_at=due_at,
+                )
+                self._db.add(ev)
+                order.status_events.append(ev)
+                order.status = target_status.value
+                order.updated_at = due_at
+                current_status = target_status
+                current_idx = _LIFECYCLE_INDEX[target_status]
+                changed = True
+        if changed:
+            self._db.commit()
+        return changed
+
     def list_orders(
         self,
         *,
@@ -321,6 +392,7 @@ class OrderService:
         page: int = 1,
         page_size: int = 20,
         newest_first: bool = True,
+        now: datetime | None = None,
     ) -> OrderListResponse:
         offset = (page - 1) * page_size
         orders, total = self._orders.list_orders_for_user(
@@ -329,6 +401,13 @@ class OrderService:
             offset=offset,
             newest_first=newest_first,
         )
+        if self._sync_simulated_progress(orders, now=now):
+            orders, total = self._orders.list_orders_for_user(
+                user_id=user.id,
+                limit=page_size,
+                offset=offset,
+                newest_first=newest_first,
+            )
         total_pages = math.ceil(total / page_size) if total > 0 else 0
         return OrderListResponse(
             items=[self._serialize_order(o) for o in orders],
@@ -338,16 +417,34 @@ class OrderService:
             meta=PaginatedMeta(total=total, limit=page_size, offset=offset),
         )
 
-    def get_order(self, *, user: User, order_id: uuid.UUID) -> OrderResponse:
+    def get_order(
+        self,
+        *,
+        user: User,
+        order_id: uuid.UUID,
+        now: datetime | None = None,
+    ) -> OrderResponse:
         order = self._orders.get_order_by_id_for_user(order_id=order_id, user_id=user.id)
         if order is None:
             raise NotFoundError("Order not found.", code="order_not_found")
+        if self._sync_simulated_progress([order], now=now):
+            order = self._orders.get_order_by_id_for_user(order_id=order_id, user_id=user.id)
+            assert order is not None
         return self._serialize_order(order)
 
-    def track_order(self, *, user: User, order_id: uuid.UUID) -> OrderTrackResponse:
+    def track_order(
+        self,
+        *,
+        user: User,
+        order_id: uuid.UUID,
+        now: datetime | None = None,
+    ) -> OrderTrackResponse:
         order = self._orders.get_order_by_id_for_user(order_id=order_id, user_id=user.id)
         if order is None:
             raise NotFoundError("Order not found.", code="order_not_found")
+        if self._sync_simulated_progress([order], now=now):
+            order = self._orders.get_order_by_id_for_user(order_id=order_id, user_id=user.id)
+            assert order is not None
         resp = self._serialize_order(order)
         latest = (
             resp.status_events[-1].created_at if resp.status_events else resp.updated_at

@@ -69,22 +69,38 @@ export default function OrdersPage() {
     return () => window.clearInterval(timer);
   }, []);
 
-  const loadOrders = useCallback(async () => {
-    setLoading(true);
-    setError(null);
+  const loadOrders = useCallback(async (silent = false) => {
+    if (!silent) {
+      setLoading(true);
+      setError(null);
+    }
     try {
       const res = await orderApi.list({ page: 1, page_size: 20, sort: "newest" });
       setOrders(res.items);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load orders.");
+      if (!silent) {
+        setError(err instanceof Error ? err.message : "Failed to load orders.");
+      }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
     void loadOrders();
   }, [loadOrders]);
+
+  // Auto-sync ETA-based simulated delivery status while any active order is in progress.
+  const hasActiveOrder = orders.some(
+    (o) => o.status !== "DELIVERED" && o.status !== "CANCELLED",
+  );
+  useEffect(() => {
+    if (!hasActiveOrder) return;
+    const poll = window.setInterval(() => {
+      void loadOrders(true);
+    }, 30_000);
+    return () => window.clearInterval(poll);
+  }, [hasActiveOrder, loadOrders]);
 
   async function handleCancel(orderId: string) {
     setFeedback(null);
@@ -110,7 +126,7 @@ export default function OrdersPage() {
             Simulated lifecycle status tracking (no live driver GPS).
           </p>
         </div>
-        <Button variant="outline" size="sm" onClick={loadOrders} disabled={loading}>
+        <Button variant="outline" size="sm" onClick={() => void loadOrders()} disabled={loading}>
           <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} aria-hidden="true" />
           Refresh
         </Button>
@@ -134,7 +150,7 @@ export default function OrdersPage() {
       ) : error ? (
         <Card className="p-8 text-center">
           <p className="text-sm text-red-700">{error}</p>
-          <Button variant="outline" onClick={loadOrders} className="mt-4">
+          <Button variant="outline" onClick={() => void loadOrders()} className="mt-4">
             Retry
           </Button>
         </Card>
@@ -179,7 +195,11 @@ export default function OrdersPage() {
                     </p>
                     <p className="inline-flex items-center gap-1 text-xs text-zinc-500">
                       <Clock className="h-3 w-3" aria-hidden="true" />
-                      {order.eta_minutes} min est.
+                      {order.status === "DELIVERED"
+                        ? "Delivered (simulated)"
+                        : order.status === "CANCELLED"
+                          ? "Cancelled"
+                          : `${order.eta_minutes} min est.`}
                     </p>
                   </div>
                 </div>
