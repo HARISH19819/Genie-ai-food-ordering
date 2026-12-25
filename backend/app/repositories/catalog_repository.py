@@ -21,6 +21,7 @@ class RestaurantAggregateRow:
     jain_dish_count: int
     avg_prep_minutes: int
     min_price: Decimal | None
+    max_price: Decimal | None = None
 
 
 class CatalogRepository:
@@ -42,6 +43,7 @@ class CatalogRepository:
                 func.sum(case((Dish.jain_friendly.is_(True), 1), else_=0)).cast(Integer).label("jain_dish_count"),
                 func.coalesce(func.avg(Dish.prep_minutes), 15).label("avg_prep_minutes"),
                 func.min(Dish.price).label("min_price"),
+                func.max(Dish.price).label("max_price"),
             )
             .where(Dish.restaurant_id == restaurant_id.strip().upper())
             .group_by(Dish.restaurant_id)
@@ -55,6 +57,7 @@ class CatalogRepository:
                 func.coalesce(agg.c.jain_dish_count, 0),
                 func.coalesce(agg.c.avg_prep_minutes, 15),
                 agg.c.min_price,
+                agg.c.max_price,
             )
             .outerjoin(agg, Restaurant.id == agg.c.restaurant_id)
             .where(Restaurant.id == restaurant_id.strip().upper())
@@ -69,6 +72,7 @@ class CatalogRepository:
             jain_dish_count=int(row[3]),
             avg_prep_minutes=round(float(row[4])),
             min_price=row[5],
+            max_price=row[6],
         )
 
     def list_restaurants_with_stats(
@@ -90,6 +94,7 @@ class CatalogRepository:
                 func.sum(case((Dish.jain_friendly.is_(True), 1), else_=0)).cast(Integer).label("jain_dish_count"),
                 func.coalesce(func.avg(Dish.prep_minutes), 15).label("avg_prep_minutes"),
                 func.min(Dish.price).label("min_price"),
+                func.max(Dish.price).label("max_price"),
             )
             .group_by(Dish.restaurant_id)
             .subquery()
@@ -101,6 +106,7 @@ class CatalogRepository:
             func.coalesce(agg.c.jain_dish_count, 0),
             func.coalesce(agg.c.avg_prep_minutes, 15),
             agg.c.min_price,
+            agg.c.max_price,
         ).outerjoin(agg, Restaurant.id == agg.c.restaurant_id)
 
         if city:
@@ -136,6 +142,7 @@ class CatalogRepository:
                 jain_dish_count=int(r[3]),
                 avg_prep_minutes=round(float(r[4])),
                 min_price=r[5],
+                max_price=r[6],
             )
             for r in rows
         ]

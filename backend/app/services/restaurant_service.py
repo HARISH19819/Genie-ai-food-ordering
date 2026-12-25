@@ -89,6 +89,8 @@ class RestaurantService:
             veg_available=row.veg_dish_count > 0,
             jain_available=row.jain_dish_count > 0,
             dish_count=row.dish_count,
+            min_dish_price=row.min_price,
+            max_dish_price=row.max_price,
             distance_km=distance_km,
             eta_minutes=eta_minutes,
             delivery_source=delivery_source,
@@ -171,5 +173,4 @@ class RestaurantService:
         return RestaurantDetailResponse(
             **summary.model_dump(),
             avg_prep_minutes=row.avg_prep_minutes,
-            min_dish_price=row.min_price,
         )

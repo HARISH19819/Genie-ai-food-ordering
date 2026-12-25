@@ -36,6 +36,8 @@ class RestaurantSummaryResponse(APIModel):
     veg_available: bool = True
     jain_available: bool = False
     dish_count: int = Field(default=0, ge=0)
+    min_dish_price: Decimal | None = None
+    max_dish_price: Decimal | None = None
     distance_km: float | None = Field(default=None, ge=0.0)
     eta_minutes: int | None = Field(default=None, gt=0)
     delivery_source: DeliveryLocationSource | None = None
@@ -45,7 +47,6 @@ class RestaurantDetailResponse(RestaurantSummaryResponse):
     """Detailed representation for ``GET /api/restaurants/{restaurant_id}``."""
 
     avg_prep_minutes: int | None = Field(default=None, gt=0)
-    min_dish_price: Decimal | None = None
 
 
 class RestaurantListResponse(APIModel):

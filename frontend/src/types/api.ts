@@ -81,6 +81,8 @@ export interface RestaurantSummary {
   veg_available: boolean;
   jain_available: boolean;
   dish_count: number;
+  min_dish_price?: string | number | null;
+  max_dish_price?: string | number | null;
   distance_km: number | null;
   eta_minutes: number | null;
   delivery_source: DeliveryLocationSource | null;
@@ -88,7 +90,6 @@ export interface RestaurantSummary {
 
 export interface RestaurantDetail extends RestaurantSummary {
   avg_prep_minutes: number | null;
-  min_dish_price: string | number | null;
 }
 
 export interface RestaurantListResponse {

@@ -2,7 +2,7 @@ import Link from "next/link";
 import { Clock, MapPin, Star, UtensilsCrossed } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
-import { formatPriceBand } from "@/lib/utils/format";
+import { formatINR, formatPriceBand } from "@/lib/utils/format";
 import type { RestaurantSummary } from "@/types/api";
 
 const CUISINE_ACCENTS: Record<string, string> = {
@@ -64,6 +64,14 @@ export function RestaurantCard({ restaurant }: { restaurant: RestaurantSummary }
             {restaurant.veg_available && <Badge variant="veg">Veg options</Badge>}
             {restaurant.jain_available && <Badge variant="jain">Jain</Badge>}
             <Badge variant="neutral">{restaurant.dish_count} dishes</Badge>
+            {restaurant.min_dish_price != null && (
+              <Badge variant="brand">
+                {restaurant.max_dish_price != null &&
+                Number(restaurant.max_dish_price) !== Number(restaurant.min_dish_price)
+                  ? `${formatINR(restaurant.min_dish_price)}–${formatINR(restaurant.max_dish_price)}`
+                  : formatINR(restaurant.min_dish_price)}
+              </Badge>
+            )}
           </div>
 
           <div className="flex items-center justify-between border-t border-stone-100 pt-2.5 text-xs text-zinc-500">
