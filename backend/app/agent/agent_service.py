@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import random
+import re
 import threading
 import uuid
 from collections.abc import AsyncIterator, Callable
@@ -103,6 +104,39 @@ _LIMIT_FALLBACK_TEXT = (
     "I reached the maximum number of tool steps for this turn. "
     "Please let me know how you'd like to continue."
 )
+_FALSE_ORDER_CLAIM_RE = re.compile(
+    r"\b(?:order\b.{0,80}\b(?:has been|is|was)\s+(?:placed|received|confirmed|submitted|being prepared)"
+    r"|successfully placed your order"
+    r"|placed your order)\b",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def _guard_unplaced_order_claim(
+    final_text: str,
+    tool_activity: list[ToolActivityItem],
+) -> str:
+    """Prevent claiming an order was placed when ``place_order`` failed or was blocked."""
+    has_success = any(
+        item.tool_name == "place_order" and item.status == "success"
+        for item in tool_activity
+    )
+    if has_success:
+        return final_text
+    failed_attempts = [
+        item
+        for item in tool_activity
+        if item.tool_name == "place_order" and item.status != "success"
+    ]
+    if not failed_attempts:
+        return final_text
+    if _FALSE_ORDER_CLAIM_RE.search(final_text):
+        latest = failed_attempts[-1]
+        return (
+            f"Your order has NOT been placed yet ({latest.summary}). "
+            "Please reply **confirm** (and confirm high-value if over ₹2,000) to place it."
+        )
+    return final_text
 
 
 def _gemini_retry_delay(attempt: int) -> float:
@@ -284,6 +318,8 @@ class GenieAgentService:
             checkout_state=conv.checkout_state,
             has_pending_confirmation=bool(conv.pending_confirmation_id),
             requires_high_value_confirm=bool(conv.pending_requires_high_value_confirm),
+            pending_user_approved=bool(conv.pending_user_approved),
+            pending_high_value_approved=bool(conv.pending_high_value_approved),
         )
 
     async def run_chat(
@@ -394,6 +430,7 @@ class GenieAgentService:
         finally:
             _release_chat_slot(user.id)
 
+        final_text = _guard_unplaced_order_claim(final_text, tool_activity)
         if conv.checkout_state == CheckoutState.AWAITING_CONFIRMATION.value and turn_status == "completed":
             turn_status = "awaiting_confirmation"
 
@@ -701,6 +738,7 @@ class GenieAgentService:
             if slot_acquired:
                 _release_chat_slot(user_id)
 
+        final_text = _guard_unplaced_order_claim(final_text, tool_activity)
         if conv.checkout_state == CheckoutState.AWAITING_CONFIRMATION.value and turn_status == "completed":
             turn_status = "awaiting_confirmation"
 

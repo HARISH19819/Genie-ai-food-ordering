@@ -278,16 +278,38 @@ class MCPToolExecutor:
             raw_total = result.payload.get("total_amount")
             if conf_id and raw_exp and raw_total:
                 expires_at = datetime.fromisoformat(str(raw_exp).replace("Z", "+00:00"))
+                new_cart_version = result.payload.get("cart_version")
+                new_total = Decimal(str(raw_total))
+                new_requires_hv = bool(
+                    result.payload.get("requires_high_value_confirm", False)
+                )
+                # Preserve existing explicit user approval ONLY if the previous
+                # preview is still unexpired and the cart version, total, and
+                # high-value requirement are unchanged.
+                prev_valid = (
+                    bool(self._conv.pending_confirmation_id)
+                    and not self._conv_mgr.is_pending_confirmation_expired(self._conv)
+                )
+                same_snapshot = (
+                    prev_valid
+                    and self._conv.pending_cart_version == new_cart_version
+                    and self._conv.pending_total_amount == new_total
+                    and bool(self._conv.pending_requires_high_value_confirm) == new_requires_hv
+                )
+                prev_user_approved = bool(self._conv.pending_user_approved)
+                prev_hv_approved = bool(self._conv.pending_high_value_approved)
+
                 self._conv_mgr.set_pending_confirmation(
                     conversation=self._conv,
                     confirmation_id=str(conf_id),
                     expires_at=expires_at,
-                    cart_version=result.payload.get("cart_version"),
-                    total_amount=Decimal(str(raw_total)),
-                    requires_high_value_confirm=bool(
-                        result.payload.get("requires_high_value_confirm", False)
-                    ),
+                    cart_version=new_cart_version,
+                    total_amount=new_total,
+                    requires_high_value_confirm=new_requires_hv,
                 )
+                if same_snapshot:
+                    self._conv.pending_user_approved = prev_user_approved
+                    self._conv.pending_high_value_approved = prev_hv_approved
         elif tool_name == "place_order":
             self._placed_order_in_turn = True
             self._conv_mgr.clear_pending_confirmation(
