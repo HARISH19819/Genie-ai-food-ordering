@@ -246,23 +246,25 @@ export default function OrdersPage() {
                   <div className="flex flex-wrap items-center justify-between gap-2 border-t border-stone-100 pt-3">
                     <p className="text-xs text-zinc-500">
                       {cancelInfo.isExpired
-                        ? `Cancellation window expired (${CANCEL_WINDOW_MINUTES} min limit).`
+                        ? `Cancellation is not available now (${CANCEL_WINDOW_MINUTES}-minute cancellation window has expired).`
                         : cancelInfo.minutesLeft > 0
                           ? `Cancellable for ~${cancelInfo.minutesLeft} min (${CANCEL_WINDOW_MINUTES} min limit).`
                           : `Cancellable within ${CANCEL_WINDOW_MINUTES} min of placing.`}
                     </p>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={!cancelInfo.canCancel || cancellingId === order.id}
-                      onClick={() => handleCancel(order.id)}
-                    >
-                      {cancellingId === order.id ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                      ) : (
-                        "Cancel order"
-                      )}
-                    </Button>
+                    {cancelInfo.canCancel && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={cancellingId === order.id}
+                        onClick={() => handleCancel(order.id)}
+                      >
+                        {cancellingId === order.id ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                        ) : (
+                          "Cancel order"
+                        )}
+                      </Button>
+                    )}
                   </div>
                 )}
               </Card>
