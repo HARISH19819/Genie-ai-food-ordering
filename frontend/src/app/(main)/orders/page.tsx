@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError, orderApi } from "@/lib/api/client";
+import { emitSync, useAutoSync } from "@/lib/utils/liveSync";
 import { formatDateTime, formatINR } from "@/lib/utils/format";
 import type { OrderResponse, OrderStatus } from "@/types/api";
 
@@ -90,17 +91,21 @@ export default function OrdersPage() {
     void loadOrders();
   }, [loadOrders]);
 
-  // Auto-sync ETA-based simulated delivery status while any active order is in progress.
+  // Auto-sync orders on tab focus, cross-tab order events, and every 30s
+  // ONLY while the tab is visible and an active order exists (free-tier friendly).
   const hasActiveOrder = orders.some(
     (o) => o.status !== "DELIVERED" && o.status !== "CANCELLED",
   );
-  useEffect(() => {
-    if (!hasActiveOrder) return;
-    const poll = window.setInterval(() => {
+  useAutoSync(
+    ["orders"],
+    () => {
       void loadOrders(true);
-    }, 30_000);
-    return () => window.clearInterval(poll);
-  }, [hasActiveOrder, loadOrders]);
+    },
+    {
+      pollIntervalMs: hasActiveOrder ? 30_000 : undefined,
+      focusCooldownMs: 10_000,
+    },
+  );
 
   async function handleCancel(orderId: string) {
     setFeedback(null);
@@ -108,6 +113,7 @@ export default function OrdersPage() {
     try {
       const updated = await orderApi.cancel(orderId, "Cancelled by user from Orders page.");
       setOrders((prev) => prev.map((o) => (o.id === orderId ? updated : o)));
+      emitSync("orders", { notifySelf: false });
     } catch (err) {
       setFeedback(
         err instanceof ApiError ? err.message : "Unable to cancel this order.",

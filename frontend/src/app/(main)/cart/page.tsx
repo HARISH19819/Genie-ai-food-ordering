@@ -23,6 +23,7 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError, cartApi, orderApi } from "@/lib/api/client";
 import { useCartStore } from "@/stores/cartStore";
+import { emitSync } from "@/lib/utils/liveSync";
 import { formatDateTime, formatINR } from "@/lib/utils/format";
 import type { OrderPreviewResponse, OrderResponse } from "@/types/api";
 
@@ -58,6 +59,7 @@ export default function CartPage() {
           ? await cartApi.removeItem(itemId)
           : await cartApi.updateItem(itemId, nextQty);
       setCart(updated);
+      emitSync("cart", { notifySelf: false });
       invalidateLocalPreview();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to update cart item.");
@@ -72,6 +74,7 @@ export default function CartPage() {
     try {
       const updated = await cartApi.clear();
       setCart(updated);
+      emitSync("cart", { notifySelf: false });
       invalidateLocalPreview();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to clear cart.");
@@ -115,6 +118,8 @@ export default function CartPage() {
       setPreview(null);
       setHighValueChecked(false);
       await refresh();
+      emitSync("cart", { notifySelf: false });
+      emitSync("orders", { notifySelf: false });
     } catch (err) {
       const msg = err instanceof ApiError ? err.message : "Failed to place order.";
       setError(msg);

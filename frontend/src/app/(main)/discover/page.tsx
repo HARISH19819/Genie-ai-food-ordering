@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { ChevronLeft, ChevronRight, Search, SlidersHorizontal } from "lucide-react";
 import { RestaurantCard } from "@/components/restaurant/RestaurantCard";
@@ -9,6 +9,7 @@ import { Card } from "@/components/ui/card";
 import { Input, Select } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { profileApi, restaurantApi } from "@/lib/api/client";
+import { useAutoSync } from "@/lib/utils/liveSync";
 import { SUPPORTED_CITIES, SUPPORTED_CUISINES } from "@/lib/utils/format";
 import type { RestaurantListResponse } from "@/types/api";
 
@@ -30,10 +31,14 @@ function DiscoverContent() {
   const [data, setData] = useState<RestaurantListResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const cityRef = useRef(city);
+  cityRef.current = city;
 
-  const loadRestaurants = useCallback(async () => {
-    setLoading(true);
-    setError(null);
+  const loadRestaurants = useCallback(async (silent = false) => {
+    if (!silent) {
+      setLoading(true);
+      setError(null);
+    }
     try {
       const res = await restaurantApi.list({
         city: city || undefined,
@@ -49,9 +54,11 @@ function DiscoverContent() {
       });
       setData(res);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to load restaurants.");
+      if (!silent) {
+        setError(err instanceof Error ? err.message : "Unable to load restaurants.");
+      }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [city, cuisine, search, minRating, maxPriceBand, maxEta, isVeg, sortBy, page]);
 
@@ -80,6 +87,31 @@ function DiscoverContent() {
     if (!profileReady) return;
     void loadRestaurants();
   }, [profileReady, loadRestaurants]);
+
+  // Keep open/closed status & delivery availability fresh on focus, profile changes, and 60s visible polling.
+  useAutoSync(
+    ["profile"],
+    (reason) => {
+      if (reason === "profile" && !initialCityParam) {
+        profileApi
+          .get()
+          .then((profile) => {
+            if (profile.city && profile.city !== cityRef.current) {
+              setCity(profile.city);
+              setPage(1);
+            } else {
+              void loadRestaurants(true);
+            }
+          })
+          .catch(() => {
+            void loadRestaurants(true);
+          });
+        return;
+      }
+      void loadRestaurants(true);
+    },
+    { enabled: profileReady, pollIntervalMs: 60_000, focusCooldownMs: 15_000 },
+  );
 
   function resetFilters() {
     setCity("");
@@ -249,7 +281,7 @@ function DiscoverContent() {
       ) : error ? (
         <Card className="p-8 text-center">
           <p className="text-sm text-red-700">{error}</p>
-          <Button variant="outline" onClick={loadRestaurants} className="mt-4">
+          <Button variant="outline" onClick={() => void loadRestaurants()} className="mt-4">
             Retry
           </Button>
         </Card>

@@ -28,6 +28,7 @@ import {
   restaurantApi,
 } from "@/lib/api/client";
 import { useCartStore } from "@/stores/cartStore";
+import { emitSync, useAutoSync } from "@/lib/utils/liveSync";
 import {
   formatAllergenLabel,
   formatINR,
@@ -60,9 +61,11 @@ export default function RestaurantMenuPage() {
     alternatives: Array<{ dish_id: string; name: string; price: string; veg_type: string; rating: string }>;
   } | null>(null);
 
-  const loadMenu = useCallback(async () => {
-    setLoading(true);
-    setError(null);
+  const loadMenu = useCallback(async (silent = false) => {
+    if (!silent) {
+      setLoading(true);
+      setError(null);
+    }
     try {
       const res = await restaurantApi.menu(restaurantId, {
         veg_type: vegFilter || undefined,
@@ -73,9 +76,11 @@ export default function RestaurantMenuPage() {
       });
       setMenu(res);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load menu.");
+      if (!silent) {
+        setError(err instanceof Error ? err.message : "Failed to load menu.");
+      }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [restaurantId, vegFilter, jainOnly, maxPrice, maxSpice, profileSafeOnly]);
 
@@ -83,12 +88,22 @@ export default function RestaurantMenuPage() {
     void loadMenu();
   }, [loadMenu]);
 
+  // Silently refresh menu availability, open hours, and delivery eligibility while visible.
+  useAutoSync(
+    ["profile"],
+    () => {
+      void loadMenu(true);
+    },
+    { pollIntervalMs: 60_000, focusCooldownMs: 15_000 },
+  );
+
   async function handleAddToCart(dish: Dish) {
     setCartFeedback(null);
     setAddingDishId(dish.id);
     try {
       const updated = await cartApi.addItem(dish.id, 1);
       setCart(updated);
+      emitSync("cart", { notifySelf: false });
       setAddedDishId(dish.id);
       setTimeout(() => {
         setAddedDishId((curr) => (curr === dish.id ? null : curr));

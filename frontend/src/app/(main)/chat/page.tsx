@@ -19,7 +19,7 @@ import { Card } from "@/components/ui/card";
 import { MarkdownText } from "@/components/chat/MarkdownText";
 import { chatApi } from "@/lib/api/client";
 import { consumeSSEStream } from "@/lib/streaming/sse";
-import { useCartStore } from "@/stores/cartStore";
+import { emitSync } from "@/lib/utils/liveSync";
 import { formatDateTime } from "@/lib/utils/format";
 import type {
   CheckoutState,
@@ -48,8 +48,6 @@ const SUGGESTIONS = [
 ];
 
 export default function ChatPage() {
-  const refreshCart = useCartStore((s) => s.refresh);
-
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [activeConvId, setActiveConvId] = useState<string | null>(null);
   const [checkoutState, setCheckoutState] = useState<CheckoutState>("DISCOVERY");
@@ -152,7 +150,6 @@ export default function ChatPage() {
 
     const controller = new AbortController();
     abortRef.current = controller;
-    let shouldRefreshCart = false;
 
     try {
       const response = await chatApi.streamChat(
@@ -181,10 +178,16 @@ export default function ChatPage() {
           const item = evt.data as unknown as ToolActivityItem;
           setActiveTools((prev) => prev.filter((t) => t.tool_name !== item.tool_name));
           if (
-            ["add_to_cart", "place_order", "cancel_order"].includes(item.tool_name) &&
+            ["add_to_cart", "place_order"].includes(item.tool_name) &&
             item.status === "success"
           ) {
-            shouldRefreshCart = true;
+            emitSync("cart");
+          }
+          if (
+            ["place_order", "cancel_order"].includes(item.tool_name) &&
+            item.status === "success"
+          ) {
+            emitSync("orders");
           }
           setMessages((prev) =>
             prev.map((m) =>
@@ -239,9 +242,6 @@ export default function ChatPage() {
         );
       }
     } finally {
-      if (shouldRefreshCart) {
-        void refreshCart();
-      }
       setActiveTools([]);
       setStreaming(false);
     }

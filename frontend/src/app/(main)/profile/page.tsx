@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { AlertCircle, CheckCircle2, Loader2, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -8,6 +8,7 @@ import { Input, Select } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError, profileApi } from "@/lib/api/client";
 import { useAuthStore } from "@/stores/authStore";
+import { emitSync, useAutoSync } from "@/lib/utils/liveSync";
 import {
   DIET_OPTIONS,
   KNOWN_ALLERGENS,
@@ -31,26 +32,40 @@ export default function ProfilePage() {
   const [budget, setBudget] = useState("");
   const [addressLine, setAddressLine] = useState("");
 
-  useEffect(() => {
-    async function load() {
+  const loadProfile = useCallback(async (silent = false) => {
+    if (!silent) {
       setLoading(true);
       setError(null);
-      try {
-        const p = await profileApi.get();
-        setProfile(p);
-        setDiet(p.diet);
-        setCity(p.city);
-        setAllergens(p.allergens || []);
-        setBudget(p.default_budget != null ? String(p.default_budget) : "");
-        setAddressLine(p.address_line || "");
-      } catch (err) {
-        setError(err instanceof Error ? err.message : "Failed to load profile.");
-      } finally {
-        setLoading(false);
-      }
     }
-    void load();
+    try {
+      const p = await profileApi.get();
+      setProfile(p);
+      setDiet(p.diet);
+      setCity(p.city);
+      setAllergens(p.allergens || []);
+      setBudget(p.default_budget != null ? String(p.default_budget) : "");
+      setAddressLine(p.address_line || "");
+    } catch (err) {
+      if (!silent) {
+        setError(err instanceof Error ? err.message : "Failed to load profile.");
+      }
+    } finally {
+      if (!silent) setLoading(false);
+    }
   }, []);
+
+  useEffect(() => {
+    void loadProfile();
+  }, [loadProfile]);
+
+  // Sync only when another tab saves profile changes (avoid overwriting unsaved form edits on focus).
+  useAutoSync(
+    ["profile"],
+    () => {
+      void loadProfile(true);
+    },
+    { revalidateOnFocus: false },
+  );
 
   function toggleAllergen(item: string) {
     setSavedNotice(false);
@@ -74,6 +89,7 @@ export default function ProfilePage() {
         address_line: addressLine.trim() || undefined,
       });
       setProfile(updated);
+      emitSync("profile", { notifySelf: false });
       setSavedNotice(true);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to save preferences.");
