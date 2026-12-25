@@ -26,6 +26,29 @@ const LIFECYCLE_STEPS: OrderStatus[] = [
   "DELIVERED",
 ];
 
+const CANCEL_WINDOW_MINUTES = 15;
+
+function getCancellationInfo(order: OrderResponse, nowMs: number) {
+  const cancellableStatus = order.status === "PLACED" || order.status === "ACCEPTED";
+  if (!cancellableStatus) {
+    return { showRow: false, canCancel: false, isExpired: false, minutesLeft: 0 };
+  }
+  const createdMs = new Date(order.created_at).getTime();
+  if (Number.isNaN(createdMs)) {
+    return { showRow: true, canCancel: true, isExpired: false, minutesLeft: 0 };
+  }
+  const remainingMs = createdMs + CANCEL_WINDOW_MINUTES * 60_000 - nowMs;
+  if (remainingMs <= 0) {
+    return { showRow: true, canCancel: false, isExpired: true, minutesLeft: 0 };
+  }
+  return {
+    showRow: true,
+    canCancel: true,
+    isExpired: false,
+    minutesLeft: Math.max(1, Math.ceil(remainingMs / 60_000)),
+  };
+}
+
 function statusBadgeVariant(status: OrderStatus) {
   if (status === "DELIVERED") return "success";
   if (status === "CANCELLED") return "danger";
@@ -39,6 +62,12 @@ export default function OrdersPage() {
   const [error, setError] = useState<string | null>(null);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const loadOrders = useCallback(async () => {
     setLoading(true);
@@ -126,7 +155,7 @@ export default function OrdersPage() {
         <div className="space-y-5">
           {orders.map((order) => {
             const stepIndex = LIFECYCLE_STEPS.indexOf(order.status);
-            const canCancel = order.status === "PLACED" || order.status === "ACCEPTED";
+            const cancelInfo = getCancellationInfo(order, nowMs);
             return (
               <Card key={order.id} className="p-5 sm:p-6 space-y-4">
                 <div className="flex flex-wrap items-start justify-between gap-3">
@@ -213,12 +242,19 @@ export default function OrdersPage() {
                   </div>
                 </div>
 
-                {canCancel && (
-                  <div className="flex justify-end border-t border-stone-100 pt-3">
+                {cancelInfo.showRow && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-stone-100 pt-3">
+                    <p className="text-xs text-zinc-500">
+                      {cancelInfo.isExpired
+                        ? `Cancellation window expired (${CANCEL_WINDOW_MINUTES} min limit).`
+                        : cancelInfo.minutesLeft > 0
+                          ? `Cancellable for ~${cancelInfo.minutesLeft} min (${CANCEL_WINDOW_MINUTES} min limit).`
+                          : `Cancellable within ${CANCEL_WINDOW_MINUTES} min of placing.`}
+                    </p>
                     <Button
                       variant="outline"
                       size="sm"
-                      disabled={cancellingId === order.id}
+                      disabled={!cancelInfo.canCancel || cancellingId === order.id}
                       onClick={() => handleCancel(order.id)}
                     >
                       {cancellingId === order.id ? (
