@@ -6,6 +6,8 @@ import {
   getSessionToken,
 } from "@/lib/auth/session";
 
+export const maxDuration = 60;
+
 export async function GET(req: NextRequest) {
   const token = await getSessionToken();
   if (!token) {

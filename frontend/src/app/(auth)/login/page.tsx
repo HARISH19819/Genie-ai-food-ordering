@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AlertCircle, ArrowRight, Loader2, Sparkles } from "lucide-react";
@@ -34,6 +34,21 @@ export default function LoginPage() {
   const [evalAllergens, setEvalAllergens] = useState<string[]>([]);
   const [evalBudget, setEvalBudget] = useState("500");
   const [evalLoading, setEvalLoading] = useState(false);
+  const [slowWait, setSlowWait] = useState(false);
+
+  // Silently wake Render Free while the user enters credentials.
+  useEffect(() => {
+    authApi.warmup();
+  }, []);
+
+  useEffect(() => {
+    if (!loading && !evalLoading) {
+      setSlowWait(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setSlowWait(true), 4000);
+    return () => window.clearTimeout(timer);
+  }, [loading, evalLoading]);
 
   async function handleLogin(e: React.FormEvent) {
     e.preventDefault();
@@ -146,6 +161,11 @@ export default function LoginPage() {
                 </>
               )}
             </Button>
+            {slowWait && (
+              <p className="text-center text-xs text-amber-700" role="status">
+                Waking up the free-tier server (first sign-in after idle can take up to a minute)…
+              </p>
+            )}
           </form>
 
           <p className="mt-5 text-center text-xs text-zinc-500">

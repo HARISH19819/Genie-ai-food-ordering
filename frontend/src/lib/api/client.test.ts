@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ApiError, getSafeAlternativesFromError } from "@/lib/api/client";
+import { AUTH_TIMEOUT_MS, ApiError, getSafeAlternativesFromError } from "@/lib/api/client";
 import {
   formatAllergenLabel,
   formatINR,
@@ -42,5 +42,9 @@ describe("ApiError safe alternatives extractor", () => {
 
   it("returns empty array for unrelated errors", () => {
     expect(getSafeAlternativesFromError(new Error("boom"))).toEqual([]);
+  });
+
+  it("uses a cold-start-friendly timeout for auth requests", () => {
+    expect(AUTH_TIMEOUT_MS).toBeGreaterThanOrEqual(60_000);
   });
 });

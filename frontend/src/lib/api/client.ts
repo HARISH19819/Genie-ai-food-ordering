@@ -47,11 +47,15 @@ export function getSafeAlternativesFromError(
   );
 }
 
+const DEFAULT_TIMEOUT_MS = 20_000;
+// Render Free instances can take 50s+ to wake from idle; give auth routes extra headroom.
+export const AUTH_TIMEOUT_MS = 65_000;
+
 async function requestJson<T>(
   url: string,
   options: RequestInit & { timeoutMs?: number } = {},
 ): Promise<T> {
-  const { timeoutMs = 20000, headers, ...rest } = options;
+  const { timeoutMs = DEFAULT_TIMEOUT_MS, headers, ...rest } = options;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -87,8 +91,15 @@ async function requestJson<T>(
     return body as T;
   } catch (err) {
     if (err instanceof ApiError) throw err;
-    if (err instanceof DOMException && err.name === "AbortError") {
-      throw new ApiError(408, "request_timeout", "Request timed out. Please try again.");
+    if (
+      (err instanceof DOMException || err instanceof Error) &&
+      err.name === "AbortError"
+    ) {
+      throw new ApiError(
+        408,
+        "request_timeout",
+        "Request timed out while waking the server. Please try again.",
+      );
     }
     throw new ApiError(
       0,
@@ -112,11 +123,17 @@ function buildQuery(params: Record<string, string | number | boolean | null | un
 }
 
 export const authApi = {
-  me: () => requestJson<AuthUser>("/api/auth/me"),
+  warmup: () => {
+    void fetch("/api/health", { cache: "no-store" }).catch(() => {
+      // Best-effort Render Free wake-up ping; ignore errors silently.
+    });
+  },
+  me: () => requestJson<AuthUser>("/api/auth/me", { timeoutMs: AUTH_TIMEOUT_MS }),
   login: (email: string, password: string) =>
     requestJson<{ user: AuthUser }>("/api/auth/login", {
       method: "POST",
       body: JSON.stringify({ email, password }),
+      timeoutMs: AUTH_TIMEOUT_MS,
     }),
   signup: (payload: {
     email: string;
@@ -131,6 +148,7 @@ export const authApi = {
     requestJson<{ user: AuthUser }>("/api/auth/signup", {
       method: "POST",
       body: JSON.stringify(payload),
+      timeoutMs: AUTH_TIMEOUT_MS,
     }),
   evalToken: (payload: {
     diet: DietType;
@@ -141,6 +159,7 @@ export const authApi = {
     requestJson<{ user: AuthUser }>("/api/eval/token", {
       method: "POST",
       body: JSON.stringify(payload),
+      timeoutMs: AUTH_TIMEOUT_MS,
     }),
   logout: () => requestJson<{ ok: boolean }>("/api/auth/logout", { method: "POST" }),
 };

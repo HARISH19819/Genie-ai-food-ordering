@@ -5,6 +5,8 @@ import {
   getBackendApiBaseUrl,
 } from "@/lib/auth/session";
 
+export const maxDuration = 60;
+
 export async function POST(req: NextRequest) {
   const payload = await req.json().catch(() => null);
   const backendUrl = getBackendApiBaseUrl();

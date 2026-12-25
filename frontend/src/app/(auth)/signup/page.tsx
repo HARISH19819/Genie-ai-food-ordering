@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AlertCircle, ArrowRight, Loader2 } from "lucide-react";
@@ -31,7 +31,22 @@ export default function SignupPage() {
   const [allergens, setAllergens] = useState<string[]>([]);
   const [budget, setBudget] = useState("");
   const [loading, setLoading] = useState(false);
+  const [slowWait, setSlowWait] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Silently wake Render Free while the user fills out the signup form.
+  useEffect(() => {
+    authApi.warmup();
+  }, []);
+
+  useEffect(() => {
+    if (!loading) {
+      setSlowWait(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setSlowWait(true), 4000);
+    return () => window.clearTimeout(timer);
+  }, [loading]);
 
   function toggleAllergen(item: string) {
     setAllergens((prev) =>
@@ -227,6 +242,11 @@ export default function SignupPage() {
                 </>
               )}
             </Button>
+            {slowWait && (
+              <p className="text-center text-xs text-amber-700" role="status">
+                Waking up the free-tier server (first request after idle can take up to a minute)…
+              </p>
+            )}
           </form>
 
           <p className="mt-5 text-center text-xs text-zinc-500">
