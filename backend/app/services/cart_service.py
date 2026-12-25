@@ -21,7 +21,10 @@ from app.schemas.cart import (
     CartResponse,
     UpdateCartItemRequest,
 )
-from app.services.delivery_service import check_restaurant_availability
+from app.services.delivery_service import (
+    check_restaurant_availability,
+    is_same_delivery_city,
+)
 
 
 class CartService:
@@ -114,6 +117,18 @@ class CartService:
                 f"Restaurant '{restaurant.name}' is currently unavailable ({availability.reason}).",
                 code="restaurant_unavailable",
                 details={"restaurant_id": restaurant.id, "reason": availability.reason},
+            )
+
+        if user.profile is not None and not is_same_delivery_city(restaurant.city, user.profile.city):
+            raise ConflictError(
+                f"Restaurant '{restaurant.name}' in {restaurant.city} does not deliver "
+                f"to your city ({user.profile.city}).",
+                code="outside_delivery_area",
+                details={
+                    "restaurant_id": restaurant.id,
+                    "restaurant_city": restaurant.city,
+                    "user_city": user.profile.city,
+                },
             )
 
         if user.profile is not None:

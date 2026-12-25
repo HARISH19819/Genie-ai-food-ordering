@@ -83,6 +83,7 @@ export interface RestaurantSummary {
   dish_count: number;
   min_dish_price?: string | number | null;
   max_dish_price?: string | number | null;
+  deliverable_to_user?: boolean;
   distance_km: number | null;
   eta_minutes: number | null;
   delivery_source: DeliveryLocationSource | null;

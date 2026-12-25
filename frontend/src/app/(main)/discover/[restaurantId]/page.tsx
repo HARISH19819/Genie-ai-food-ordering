@@ -128,6 +128,7 @@ export default function RestaurantMenuPage() {
   }
 
   const r = menu.restaurant;
+  const isDeliverable = r.deliverable_to_user !== false;
 
   return (
     <div className="space-y-6">
@@ -165,8 +166,12 @@ export default function RestaurantMenuPage() {
               </span>
               <span className="inline-flex items-center gap-1">
                 <Clock className="h-3.5 w-3.5" aria-hidden="true" />
-                {r.eta_minutes ? `${r.eta_minutes} min est.` : r.open_hours}
-                {r.distance_km != null ? ` (${r.distance_km} km)` : ""}
+                {!isDeliverable
+                  ? "Out of delivery area"
+                  : r.eta_minutes
+                    ? `${r.eta_minutes} min est.`
+                    : r.open_hours}
+                {isDeliverable && r.distance_km != null ? ` (${r.distance_km} km)` : ""}
               </span>
               <span>Hours: {r.open_hours}</span>
             </div>
@@ -180,6 +185,24 @@ export default function RestaurantMenuPage() {
           </div>
         </div>
       </Card>
+
+      {/* Out-of-area delivery notice */}
+      {!isDeliverable && (
+        <div
+          role="alert"
+          className="flex items-start gap-2.5 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900"
+        >
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
+          <p>
+            This restaurant in <strong>{r.city}</strong> is outside your delivery area. Update your
+            city in{" "}
+            <Link href="/profile" className="font-semibold underline">
+              Profile
+            </Link>{" "}
+            or browse restaurants in your city.
+          </p>
+        </div>
+      )}
 
       {/* Guardrail / Rejection Alert */}
       {cartFeedback && (
@@ -344,7 +367,9 @@ export default function RestaurantMenuPage() {
                 </div>
 
                 <div className="flex items-center justify-end border-t border-stone-100 pt-3">
-                  {dish.is_available ? (
+                  {!isDeliverable ? (
+                    <Badge variant="warning">Out of delivery area</Badge>
+                  ) : dish.is_available ? (
                     <Button
                       size="sm"
                       variant={isAdded ? "secondary" : "default"}

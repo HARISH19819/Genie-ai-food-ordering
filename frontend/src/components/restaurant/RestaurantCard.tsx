@@ -77,7 +77,11 @@ export function RestaurantCard({ restaurant }: { restaurant: RestaurantSummary }
           <div className="flex items-center justify-between border-t border-stone-100 pt-2.5 text-xs text-zinc-500">
             <span className="inline-flex items-center gap-1">
               <Clock className="h-3.5 w-3.5" aria-hidden="true" />
-              {restaurant.eta_minutes ? `${restaurant.eta_minutes} min est.` : restaurant.open_hours}
+              {restaurant.deliverable_to_user === false
+                ? "Out of delivery area"
+                : restaurant.eta_minutes
+                  ? `${restaurant.eta_minutes} min est.`
+                  : restaurant.open_hours}
             </span>
             <span>{restaurant.open_hours}</span>
           </div>

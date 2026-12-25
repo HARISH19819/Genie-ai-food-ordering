@@ -8,14 +8,16 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input, Select } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
-import { restaurantApi } from "@/lib/api/client";
+import { profileApi, restaurantApi } from "@/lib/api/client";
 import { SUPPORTED_CITIES, SUPPORTED_CUISINES } from "@/lib/utils/format";
 import type { RestaurantListResponse } from "@/types/api";
 
 function DiscoverContent() {
   const searchParams = useSearchParams();
 
-  const [city, setCity] = useState(searchParams.get("city") || "");
+  const initialCityParam = searchParams.get("city");
+  const [city, setCity] = useState(initialCityParam || "");
+  const [profileReady, setProfileReady] = useState(Boolean(initialCityParam));
   const [cuisine, setCuisine] = useState(searchParams.get("cuisine") || "");
   const [search, setSearch] = useState(searchParams.get("search") || "");
   const [minRating, setMinRating] = useState("");
@@ -54,8 +56,30 @@ function DiscoverContent() {
   }, [city, cuisine, search, minRating, maxPriceBand, maxEta, isVeg, sortBy, page]);
 
   useEffect(() => {
+    if (profileReady) return;
+    let active = true;
+    profileApi
+      .get()
+      .then((profile) => {
+        if (active && profile.city) {
+          setCity(profile.city);
+        }
+      })
+      .catch(() => {
+        // Fallback to all cities if profile fetch fails.
+      })
+      .finally(() => {
+        if (active) setProfileReady(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [profileReady]);
+
+  useEffect(() => {
+    if (!profileReady) return;
     void loadRestaurants();
-  }, [loadRestaurants]);
+  }, [profileReady, loadRestaurants]);
 
   function resetFilters() {
     setCity("");

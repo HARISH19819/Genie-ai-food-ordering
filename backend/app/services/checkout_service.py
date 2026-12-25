@@ -17,7 +17,11 @@ from app.core.exceptions import ConflictError, DomainValidationError
 from app.models import OrderConfirmation, User
 from app.repositories.cart_repository import CartRepository
 from app.schemas.order import OrderPreviewItem, OrderPreviewRequest, OrderPreviewResponse
-from app.services.delivery_service import calculate_eta, check_restaurant_availability
+from app.services.delivery_service import (
+    calculate_eta,
+    check_restaurant_availability,
+    is_same_delivery_city,
+)
 from app.services.location_service import resolve_user_delivery_location
 
 
@@ -61,6 +65,18 @@ class CheckoutService:
             )
 
         profile = user.profile
+        if profile is not None and not is_same_delivery_city(restaurant.city, profile.city):
+            raise ConflictError(
+                f"Restaurant '{restaurant.name}' in {restaurant.city} does not deliver "
+                f"to your city ({profile.city}).",
+                code="outside_delivery_area",
+                details={
+                    "restaurant_id": restaurant.id,
+                    "restaurant_city": restaurant.city,
+                    "user_city": profile.city,
+                },
+            )
+
         preview_items: list[OrderPreviewItem] = []
         items_snapshot: list[dict[str, object]] = []
         subtotal = Decimal("0.00")

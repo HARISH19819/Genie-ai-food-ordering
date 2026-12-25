@@ -38,6 +38,7 @@ class RestaurantSummaryResponse(APIModel):
     dish_count: int = Field(default=0, ge=0)
     min_dish_price: Decimal | None = None
     max_dish_price: Decimal | None = None
+    deliverable_to_user: bool = True
     distance_km: float | None = Field(default=None, ge=0.0)
     eta_minutes: int | None = Field(default=None, gt=0)
     delivery_source: DeliveryLocationSource | None = None

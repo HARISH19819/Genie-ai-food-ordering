@@ -18,7 +18,11 @@ from app.schemas.catalog import (
     RestaurantSummaryResponse,
 )
 from app.schemas.common import PaginatedMeta
-from app.services.delivery_service import calculate_eta, check_restaurant_availability
+from app.services.delivery_service import (
+    calculate_eta,
+    check_restaurant_availability,
+    is_same_delivery_city,
+)
 from app.services.location_service import resolve_user_delivery_location
 
 SortOption = Literal["rating", "price", "eta"]
@@ -49,7 +53,11 @@ class RestaurantService:
         delivery_source = None
 
         profile = user.profile
-        if profile is not None:
+        deliverable = is_same_delivery_city(
+            restaurant.city,
+            profile.city if profile is not None else None,
+        )
+        if deliverable and profile is not None:
             try:
                 loc = resolve_user_delivery_location(
                     city=profile.city,
@@ -91,6 +99,7 @@ class RestaurantService:
             dish_count=row.dish_count,
             min_dish_price=row.min_price,
             max_dish_price=row.max_price,
+            deliverable_to_user=deliverable,
             distance_km=distance_km,
             eta_minutes=eta_minutes,
             delivery_source=delivery_source,

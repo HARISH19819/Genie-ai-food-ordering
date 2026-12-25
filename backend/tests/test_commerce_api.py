@@ -98,13 +98,17 @@ def _eval_headers(client: TestClient, *, diet: str = "nonveg", allergens=None, c
     return {"Authorization": f"Bearer {resp.json()['token']}"}
 
 
-def _find_dish(factory, *, restaurant_id: str | None = None, veg_type: str | None = None, jain_friendly: bool | None = None, has_allergen: str | None = None, no_allergens: bool = False, min_price: Decimal | None = None, open_only: bool = True) -> Dish:
+def _find_dish(factory, *, restaurant_id: str | None = None, exclude_restaurant_id: str | None = None, city: str | None = None, veg_type: str | None = None, jain_friendly: bool | None = None, has_allergen: str | None = None, no_allergens: bool = False, min_price: Decimal | None = None, open_only: bool = True) -> Dish:
     with factory() as db:
         stmt = select(Dish).join(Restaurant, Dish.restaurant_id == Restaurant.id)
         if open_only:
             stmt = stmt.where(Restaurant.is_open.is_(True), Restaurant.open_hours == "10:00-23:00")
         if restaurant_id:
             stmt = stmt.where(Dish.restaurant_id == restaurant_id)
+        if exclude_restaurant_id:
+            stmt = stmt.where(Dish.restaurant_id != exclude_restaurant_id)
+        if city:
+            stmt = stmt.where(Restaurant.city == city)
         if veg_type:
             stmt = stmt.where(Dish.veg_type == veg_type)
         if jain_friendly is not None:
@@ -237,10 +241,10 @@ def test_menu_endpoint_duplicate_names_and_404(client: TestClient) -> None:
 
 def test_diet_and_allergen_guardrails_on_cart_and_checkout(client: TestClient, seeded_sqlite_factory) -> None:
     veg_dish = _find_dish(seeded_sqlite_factory, restaurant_id="R001", veg_type="veg", jain_friendly=False, no_allergens=True)
-    egg_dish = _find_dish(seeded_sqlite_factory, veg_type="egg")
+    egg_dish = _find_dish(seeded_sqlite_factory, city="Bengaluru", veg_type="egg")
     nonveg_dish = _find_dish(seeded_sqlite_factory, restaurant_id="R001", veg_type="nonveg", no_allergens=True)
     jain_dish = _find_dish(seeded_sqlite_factory, restaurant_id="R001", veg_type="veg", jain_friendly=True, no_allergens=True)
-    peanut_dish = _find_dish(seeded_sqlite_factory, veg_type="veg", has_allergen="peanut")
+    peanut_dish = _find_dish(seeded_sqlite_factory, city="Bengaluru", veg_type="veg", has_allergen="peanut")
 
     # Veg user cannot add egg or nonveg
     veg_h = _eval_headers(client, diet="veg", city="Bengaluru")
@@ -283,7 +287,13 @@ def test_diet_and_allergen_guardrails_on_cart_and_checkout(client: TestClient, s
 
 def test_cart_operations_conflicts_and_user_isolation(client: TestClient, seeded_sqlite_factory) -> None:
     d_r1 = _find_dish(seeded_sqlite_factory, restaurant_id="R001", veg_type="veg", no_allergens=True)
-    d_r2 = _find_dish(seeded_sqlite_factory, restaurant_id="R002", veg_type="veg", no_allergens=True)
+    d_r2 = _find_dish(
+        seeded_sqlite_factory,
+        city="Bengaluru",
+        exclude_restaurant_id="R001",
+        veg_type="veg",
+        no_allergens=True,
+    )
     d_closed = _find_dish(seeded_sqlite_factory, restaurant_id="R013", open_only=False)
 
     h_a = _eval_headers(client, diet="nonveg", city="Bengaluru")

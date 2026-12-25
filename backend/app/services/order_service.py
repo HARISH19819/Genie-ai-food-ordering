@@ -43,7 +43,10 @@ from app.schemas.order import (
     PlaceOrderRequest,
 )
 from app.services.checkout_service import hash_confirmation_id
-from app.services.delivery_service import check_restaurant_availability
+from app.services.delivery_service import (
+    check_restaurant_availability,
+    is_same_delivery_city,
+)
 
 CANCELLABLE_STATUSES = frozenset({OrderStatus.PLACED, OrderStatus.ACCEPTED})
 SIMULATOR_NEXT_STATUS: dict[OrderStatus, OrderStatus] = {
@@ -227,11 +230,23 @@ class OrderService:
                 details={"restaurant_id": restaurant.id, "reason": availability.reason},
             )
 
+        profile = user.profile
+        if profile is not None and not is_same_delivery_city(restaurant.city, profile.city):
+            raise ConflictError(
+                f"Restaurant '{restaurant.name}' in {restaurant.city} does not deliver "
+                f"to your city ({profile.city}).",
+                code="outside_delivery_area",
+                details={
+                    "restaurant_id": restaurant.id,
+                    "restaurant_city": restaurant.city,
+                    "user_city": profile.city,
+                },
+            )
+
         # Verify current DB prices match confirmed snapshot (never silently charge a changed price).
         snapshot_by_dish = {
             str(entry["dish_id"]): entry for entry in (confirmation.items_snapshot or [])
         }
-        profile = user.profile
         order_items: list[OrderItem] = []
 
         for cart_item in cart.items:

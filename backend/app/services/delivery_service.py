@@ -77,6 +77,13 @@ def is_within_open_hours(open_hours: str, current_time: time) -> bool:
     return current_time >= open_time or current_time < close_time
 
 
+def is_same_delivery_city(restaurant_city: str, user_city: str | None) -> bool:
+    """Return True when the restaurant is in the user's delivery city (or no user city is set)."""
+    if not user_city or not user_city.strip():
+        return True
+    return restaurant_city.strip().lower() == user_city.strip().lower()
+
+
 def get_current_ist_time() -> datetime:
     """Return the current ``Asia/Kolkata`` wall-clock timestamp.
 
