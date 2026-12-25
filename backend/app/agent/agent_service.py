@@ -93,6 +93,16 @@ _PARTIAL_STREAM_RECOVERY_NOTE = (
     "\n\n*(I hit a temporary issue with the AI service before finishing that reply. "
     "Please send your message again.)*"
 )
+_FINAL_SYNTHESIS_INSTRUCTION = (
+    "Tool limit reached for this turn. Using ONLY the tool results already shown above, "
+    "give the user a clear, concise, honest answer right now. Do not claim unavailable "
+    "dishes or restaurants exist; mention opening hours/availability if closed and offer "
+    "helpful alternatives."
+)
+_LIMIT_FALLBACK_TEXT = (
+    "I reached the maximum number of tool steps for this turn. "
+    "Please let me know how you'd like to continue."
+)
 
 
 def _gemini_retry_delay(attempt: int) -> float:
@@ -338,11 +348,27 @@ class GenieAgentService:
 
                     contents.append(build_function_response_content(fn_responses))
                 else:
+                    # Run one final no-tools synthesis pass so users get a grounded answer
+                    # instead of a dead-end step-limit message.
                     turn_status = "limit_reached"
-                    final_text = (
-                        "I reached the maximum number of tool steps for this turn. "
-                        "Please let me know how you'd like to continue."
-                    )
+                    final_text = _LIMIT_FALLBACK_TEXT
+                    try:
+                        synth_contents = list(contents) + [build_user_content(_FINAL_SYNTHESIS_INSTRUCTION)]
+                        synth_turn = await gemini.generate_turn(
+                            system_instruction=self._build_prompt(conv, user),
+                            contents=synth_contents,
+                            tools=[],
+                        )
+                        synthesized = redact_secrets((synth_turn.text or "").strip())
+                        if synthesized:
+                            final_text = synthesized
+                            turn_status = "completed"
+                    except Exception as synth_exc:
+                        logger.warning(
+                            "Final no-tools synthesis failed in run_chat conv_id=%s exc=%s",
+                            conv.id,
+                            _format_exc_types(synth_exc),
+                        )
         except AppError:
             raise
         except Exception as exc:
@@ -580,11 +606,34 @@ class GenieAgentService:
 
                     contents.append(build_function_response_content(fn_responses))
                 else:
+                    # Run one final no-tools synthesis pass so users get a grounded answer
+                    # instead of a dead-end step-limit message.
                     turn_status = "limit_reached"
-                    final_text = (
-                        "I reached the maximum number of tool steps for this turn. "
-                        "Please let me know how you'd like to continue."
-                    )
+                    final_text = _LIMIT_FALLBACK_TEXT
+                    synth_chunks: list[str] = []
+                    try:
+                        synth_contents = list(contents) + [build_user_content(_FINAL_SYNTHESIS_INSTRUCTION)]
+                        async for chunk in gemini.stream_turn(
+                            system_instruction=self._build_prompt(conv, user),
+                            contents=synth_contents,
+                            tools=[],
+                        ):
+                            if chunk.text_delta:
+                                safe_delta = redact_secrets(chunk.text_delta)
+                                synth_chunks.append(safe_delta)
+                                yield format_sse("assistant_delta", {"delta": safe_delta})
+                        synthesized = "".join(synth_chunks).strip()
+                        if synthesized:
+                            final_text = synthesized
+                            turn_status = "completed"
+                    except Exception as synth_exc:
+                        logger.warning(
+                            "Final no-tools synthesis failed in stream_chat conv_id=%s exc=%s",
+                            conv_id_str,
+                            _format_exc_types(synth_exc),
+                        )
+                        if synth_chunks:
+                            final_text = "".join(synth_chunks).strip() or _LIMIT_FALLBACK_TEXT
         except Exception as exc:
             unwrapped = _unwrap_single_app_error(exc)
             if unwrapped is not None:

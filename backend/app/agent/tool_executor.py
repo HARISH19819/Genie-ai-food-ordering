@@ -46,6 +46,8 @@ class ToolExecutionOutcome:
 
 
 _DEDUPED_DISCOVERY_TOOLS = frozenset({"search_restaurants", "get_menu"})
+_MAX_SEARCH_CALLS_PER_TURN = 3
+_MAX_MENU_CALLS_PER_TURN = 2
 
 
 def _canonical_tool_args(args: dict[str, Any]) -> str:
@@ -70,6 +72,8 @@ class MCPToolExecutor:
         self._conv_mgr = conversation_manager
         self._placed_order_in_turn = False
         self._seen_discovery_calls: set[tuple[str, str]] = set()
+        self._search_calls_in_turn = 0
+        self._menu_calls_in_turn = 0
 
     def _blocked(self, tool_name: str, code: str, message: str, start: float) -> ToolExecutionOutcome:
         duration_ms = max(0, int((time.perf_counter() - start) * 1000))
@@ -100,7 +104,7 @@ class MCPToolExecutor:
         # Strip any attempted user_id injection defensively.
         sanitized_args = {k: v for k, v in (args or {}).items() if k != "user_id"}
 
-        # Block exact duplicate read-only discovery calls within the same user turn.
+        # Block exact duplicate and over-budget read-only discovery calls within the same turn.
         discovery_key: tuple[str, str] | None = None
         if name in _DEDUPED_DISCOVERY_TOOLS:
             discovery_key = (name, _canonical_tool_args(sanitized_args))
@@ -109,6 +113,29 @@ class MCPToolExecutor:
                     name,
                     "duplicate_tool_call",
                     "You already ran this exact query in this turn. Use the previous result and respond to the user.",
+                    start,
+                )
+            if name == "search_restaurants" and self._search_calls_in_turn >= _MAX_SEARCH_CALLS_PER_TURN:
+                return self._blocked(
+                    name,
+                    "search_budget_reached",
+                    (
+                        "You have reached the restaurant search limit for this turn. "
+                        "Do NOT call search_restaurants again. Answer the user honestly now "
+                        "using the results you already gathered (mention availability or opening "
+                        "hours if closed, and offer alternatives)."
+                    ),
+                    start,
+                )
+            if name == "get_menu" and self._menu_calls_in_turn >= _MAX_MENU_CALLS_PER_TURN:
+                return self._blocked(
+                    name,
+                    "menu_budget_reached",
+                    (
+                        "You have reached the menu lookup limit for this turn. "
+                        "Do NOT call get_menu again. Answer the user honestly now "
+                        "using the results you already gathered."
+                    ),
                     start,
                 )
 
@@ -195,6 +222,10 @@ class MCPToolExecutor:
         duration_ms = max(0, int((time.perf_counter() - start) * 1000))
         if discovery_key is not None:
             self._seen_discovery_calls.add(discovery_key)
+            if name == "search_restaurants":
+                self._search_calls_in_turn += 1
+            elif name == "get_menu":
+                self._menu_calls_in_turn += 1
         self._apply_state_transition(name, mcp_result)
 
         response_payload = (
