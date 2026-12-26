@@ -5,9 +5,9 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   ArrowRight,
+  MessageSquareText,
   Search,
   ShieldCheck,
-  Sparkles,
   Utensils,
 } from "lucide-react";
 import { RestaurantCard } from "@/components/restaurant/RestaurantCard";
@@ -77,8 +77,8 @@ export default function HomePage() {
       <section className="relative overflow-hidden rounded-3xl border border-orange-200/70 bg-gradient-to-br from-orange-50 via-white to-amber-50/70 p-6 sm:p-10">
         <div className="max-w-2xl space-y-5">
           <div className="inline-flex items-center gap-2 rounded-full border border-orange-200 bg-white px-3 py-1 text-xs font-semibold text-orange-700 shadow-xs">
-            <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-            AI-powered ordering with backend-enforced diet & allergen safety
+            <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+            Allergy-safe food ordering across 6 Indian cities
           </div>
 
           <h1 className="font-display text-3xl font-extrabold tracking-tight text-zinc-900 sm:text-5xl">
@@ -108,7 +108,7 @@ export default function HomePage() {
             </Button>
             <Link href="/chat">
               <Button type="button" size="lg" className="w-full sm:w-auto">
-                <Sparkles className="h-4 w-4" aria-hidden="true" />
+                <MessageSquareText className="h-4 w-4" aria-hidden="true" />
                 Ask Genie
               </Button>
             </Link>

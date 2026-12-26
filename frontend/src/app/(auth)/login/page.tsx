@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { AlertCircle, ArrowRight, Loader2, Sparkles } from "lucide-react";
+import { AlertCircle, ArrowRight, Loader2, UserCheck } from "lucide-react";
 import { GenieLogo } from "@/components/layout/GenieLogo";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -184,8 +184,8 @@ export default function LoginPage() {
             className="flex w-full items-center justify-between text-left cursor-pointer"
           >
             <span className="inline-flex items-center gap-2 text-sm font-semibold text-zinc-800">
-              <Sparkles className="h-4 w-4 text-orange-600" aria-hidden="true" />
-              Try an isolated evaluation session
+              <UserCheck className="h-4 w-4 text-orange-600" aria-hidden="true" />
+              Continue with a guest session
             </span>
             <span className="text-xs font-medium text-orange-600">
               {showEval ? "Hide" : "Configure"}
@@ -195,8 +195,8 @@ export default function LoginPage() {
           {showEval && (
             <form onSubmit={handleEvalEntry} className="mt-4 space-y-3 border-t border-stone-100 pt-4">
               <p className="text-xs text-zinc-500">
-                Uses <code className="rounded bg-stone-100 px-1 py-0.5">POST /api/eval/token</code>{" "}
-                to create an ephemeral sandbox profile with deterministic city-centroid ETA fallback.
+                Creates a temporary guest profile with your diet, allergies, and city (uses{" "}
+                <code className="rounded bg-stone-100 px-1 py-0.5">POST /api/eval/token</code>).
               </p>
 
               <div className="grid grid-cols-2 gap-3">

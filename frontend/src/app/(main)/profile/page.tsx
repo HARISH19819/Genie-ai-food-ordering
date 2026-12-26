@@ -127,7 +127,7 @@ export default function ProfilePage() {
                 {user.full_name || (user.is_eval_user ? "Evaluation Session" : "Account")}
               </p>
               <p className="text-xs text-zinc-500">
-                {user.email || "Ephemeral evaluation user (no address required)"}
+                {user.email || "Guest session (no address required)"}
               </p>
             </div>
             <ShieldCheck className="h-5 w-5 text-emerald-600" aria-hidden="true" />

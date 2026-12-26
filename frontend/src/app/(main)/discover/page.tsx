@@ -134,7 +134,7 @@ function DiscoverContent() {
             Discover restaurants
           </h1>
           <p className="mt-1 text-sm text-zinc-500">
-            Browse real catalog listings with live IST availability and Haversine ETA estimates.
+            Fresh menus, live opening hours, and delivery estimates across 6 cities.
           </p>
         </div>
         <Link href="/group">

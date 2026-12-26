@@ -5,9 +5,9 @@ import { usePathname, useRouter } from "next/navigation";
 import {
   Compass,
   LogOut,
+  MessageSquareText,
   Package,
   ShoppingBag,
-  Sparkles,
   User,
 } from "lucide-react";
 import { GenieLogo } from "@/components/layout/GenieLogo";
@@ -17,7 +17,7 @@ import { cn } from "@/lib/utils/cn";
 
 const NAV_ITEMS = [
   { href: "/discover", label: "Discover", icon: Compass },
-  { href: "/chat", label: "AI Genie", icon: Sparkles, highlight: true },
+  { href: "/chat", label: "Genie", icon: MessageSquareText, highlight: true },
   { href: "/cart", label: "Cart", icon: ShoppingBag },
   { href: "/orders", label: "Orders", icon: Package },
   { href: "/profile", label: "Profile", icon: User },
@@ -82,7 +82,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   {user.full_name || (user.is_eval_user ? "Evaluation Session" : "Account")}
                 </p>
                 <p className="text-[11px] text-zinc-500 leading-tight">
-                  {user.email || (user.is_eval_user ? "Demo profile" : "Signed in")}
+                  {user.email || (user.is_eval_user ? "Guest session" : "Signed in")}
                 </p>
               </div>
             )}
@@ -133,7 +133,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     </span>
                   )}
                 </span>
-                <span>{label === "AI Genie" ? "Genie" : label}</span>
+                <span>{label}</span>
               </Link>
             );
           })}

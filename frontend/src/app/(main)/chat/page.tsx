@@ -5,6 +5,7 @@ import Link from "next/link";
 import {
   AlertCircle,
   CheckCircle2,
+  ChefHat,
   Clock,
   CloudSun,
   Loader2,
@@ -14,7 +15,6 @@ import {
   Package,
   Send,
   ShoppingBag,
-  Sparkles,
   Trash2,
   Volume2,
   VolumeX,
@@ -467,12 +467,12 @@ export default function ChatPage() {
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-200 px-5 py-3.5">
           <div className="flex items-center gap-2.5">
             <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-orange-600 text-white">
-              <Sparkles className="h-4 w-4" aria-hidden="true" />
+              <ChefHat className="h-4 w-4" aria-hidden="true" />
             </span>
             <div>
-              <h1 className="font-display text-sm font-bold text-zinc-900">Genie AI Assistant</h1>
+              <h1 className="font-display text-sm font-bold text-zinc-900">Genie Order Assistant</h1>
               <p className="text-[11px] text-zinc-500">
-                Real MCP tool orchestration · Streaming SSE
+                Live menu, diet &amp; order sync
               </p>
             </div>
           </div>
@@ -545,7 +545,7 @@ export default function ChatPage() {
           {messages.length === 0 && (
             <div className="mx-auto flex max-w-lg flex-col items-center justify-center py-10 text-center space-y-5">
               <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-orange-50 text-orange-600">
-                <Sparkles className="h-7 w-7" aria-hidden="true" />
+                <ChefHat className="h-7 w-7" aria-hidden="true" />
               </div>
               <div className="space-y-1.5">
                 <h2 className="font-display text-xl font-bold text-zinc-900">
@@ -769,7 +769,7 @@ export default function ChatPage() {
             </Button>
           </div>
           <p className="mt-2 text-[11px] text-zinc-400">
-            Press Enter to send · Shift+Enter for new line · Checkout always requires explicit confirmation.
+            Enter to send · Shift+Enter for a new line · You confirm every order before it is placed.
           </p>
         </form>
       </Card>

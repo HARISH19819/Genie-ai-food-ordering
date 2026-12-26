@@ -9,10 +9,10 @@ import {
   Clock,
   Loader2,
   MapPin,
+  MessageSquareText,
   Minus,
   Plus,
   ShoppingBag,
-  Sparkles,
   Trash2,
 } from "lucide-react";
 import { VegTypeBadge } from "@/components/menu/DietBadge";
@@ -210,7 +210,7 @@ export default function CartPage() {
         <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
           <Link href="/chat">
             <Button>
-              <Sparkles className="h-4 w-4" aria-hidden="true" />
+              <MessageSquareText className="h-4 w-4" aria-hidden="true" />
               Order with Genie
             </Button>
           </Link>
@@ -310,7 +310,7 @@ export default function CartPage() {
             </label>
             <Input
               id="delivery-address"
-              placeholder="Leave blank to use saved profile address or city-centroid fallback"
+              placeholder="Leave blank to use your saved address"
               value={deliveryAddress}
               onChange={(e) => {
                 setDeliveryAddress(e.target.value);
@@ -404,8 +404,8 @@ export default function CartPage() {
                   <MapPin className="h-3.5 w-3.5 text-zinc-500" aria-hidden="true" />
                   {preview.delivery_address ||
                     (preview.delivery_source === "eval_city_centroid"
-                      ? "Deterministic city-centroid fallback"
-                      : "Saved profile coordinates")}
+                      ? "Estimated from city center"
+                      : "Saved profile address")}
                 </p>
                 <p className="text-[11px] text-zinc-500">
                   Confirmation expires: {formatDateTime(preview.expires_at)}
@@ -482,13 +482,13 @@ export default function CartPage() {
             )}
 
             <p className="text-center text-[11px] text-zinc-400">
-              All totals and diet/allergen checks are revalidated by the backend.
+              Totals, diet &amp; allergen safety are verified before every order.
             </p>
           </Card>
 
           <Link href="/chat" className="block">
             <Button variant="soft" className="w-full">
-              <Sparkles className="h-4 w-4" aria-hidden="true" />
+              <MessageSquareText className="h-4 w-4" aria-hidden="true" />
               Need help deciding? Ask Genie
             </Button>
           </Link>
