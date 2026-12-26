@@ -75,3 +75,38 @@ export function formatSpiceLabel(level: number): string {
   if (level === 4) return "Spicy";
   return "Extra spicy";
 }
+
+/**
+ * Compute a clear IST reopening countdown label for closed restaurants.
+ */
+export function getOpensAtLabel(
+  openHours: string,
+  isOpenFlag: boolean,
+  now: Date = new Date(),
+): string {
+  if (!isOpenFlag) return "Closed (unavailable)";
+  const match = /^(\d{2}):(\d{2})-(\d{2}):(\d{2})$/.exec(openHours.trim());
+  if (!match) return `Hours: ${openHours}`;
+  const openH = Number(match[1]);
+  const openM = Number(match[2]);
+  const openMinutes = openH * 60 + openM;
+
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Kolkata",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).formatToParts(now);
+  const curH = Number(parts.find((p) => p.type === "hour")?.value ?? 0) % 24;
+  const curM = Number(parts.find((p) => p.type === "minute")?.value ?? 0);
+  const curMinutes = curH * 60 + curM;
+
+  let diff = openMinutes - curMinutes;
+  if (diff <= 0) diff += 24 * 60;
+  const h = Math.floor(diff / 60);
+  const m = diff % 60;
+  const hh = String(openH).padStart(2, "0");
+  const mm = String(openM).padStart(2, "0");
+  const waitStr = h > 0 ? `${h}h ${m}m` : `${m}m`;
+  return `Opens at ${hh}:${mm} IST (in ${waitStr})`;
+}

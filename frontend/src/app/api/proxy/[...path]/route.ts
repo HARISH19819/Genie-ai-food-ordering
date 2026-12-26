@@ -6,7 +6,7 @@ import {
   getSessionToken,
 } from "@/lib/auth/session";
 
-const ALLOWED_ROOT_SEGMENTS = new Set(["profile", "restaurants", "cart", "orders", "chat"]);
+const ALLOWED_ROOT_SEGMENTS = new Set(["profile", "restaurants", "cart", "orders", "groups", "chat"]);
 
 async function proxyRequest(
   req: NextRequest,

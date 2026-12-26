@@ -87,6 +87,74 @@ export interface OrderMemoryResponse {
   usual_suggestion: string | null;
 }
 
+export interface WeatherSuggestion {
+  city: string;
+  temperature_c: number;
+  weather_code: number;
+  condition: string;
+  suggestion: string;
+  prompt: string;
+}
+
+export interface ReorderSkippedItem {
+  dish_id: string;
+  dish_name: string;
+  reason: string;
+}
+
+export interface ReorderResponse {
+  cart: CartResponse;
+  added_count: number;
+  skipped: ReorderSkippedItem[];
+}
+
+export interface GroupOrderItem {
+  id: string;
+  added_by_user_id: string;
+  added_by_name: string;
+  dish_id: string;
+  dish_name: string;
+  veg_type: VegType;
+  jain_friendly: boolean;
+  quantity: number;
+  unit_price: string | number;
+  line_total: string | number;
+}
+
+export interface GroupOrderResponse {
+  id: string;
+  share_code: string;
+  host_user_id: string;
+  host_name: string;
+  restaurant_id: string;
+  restaurant_name: string;
+  city: string;
+  title: string;
+  status: string;
+  is_host: boolean;
+  items: GroupOrderItem[];
+  item_count: number;
+  subtotal_amount: string | number;
+  delivery_fee: string | number;
+  tax_amount: string | number;
+  total_amount: string | number;
+  requires_high_value_confirm: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface GroupCheckoutResponse {
+  group_status: string;
+  cart: CartResponse;
+  added_count: number;
+  skipped: Array<{
+    dish_id: string;
+    dish_name: string;
+    added_by_name: string;
+    reason: string;
+  }>;
+}
+
 export interface RestaurantSummary {
   id: string;
   name: string;

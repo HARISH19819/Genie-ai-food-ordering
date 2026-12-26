@@ -5,16 +5,20 @@ import type {
   ConversationListResponse,
   DietType,
   ErrorDetail,
+  GroupCheckoutResponse,
+  GroupOrderResponse,
   OrderListResponse,
   OrderMemoryResponse,
   OrderPreviewResponse,
   OrderResponse,
   OrderTrackResponse,
   ProfileUpdatePayload,
+  ReorderResponse,
   RestaurantDetail,
   RestaurantListResponse,
   RestaurantMenuResponse,
   UserProfile,
+  WeatherSuggestion,
 } from "@/types/api";
 
 export class ApiError extends Error {
@@ -168,6 +172,7 @@ export const authApi = {
 export const profileApi = {
   get: () => requestJson<UserProfile>("/api/proxy/profile"),
   memory: () => requestJson<OrderMemoryResponse>("/api/proxy/profile/memory"),
+  weather: () => requestJson<WeatherSuggestion | null>("/api/proxy/profile/weather"),
   update: (payload: ProfileUpdatePayload) =>
     requestJson<UserProfile>("/api/proxy/profile", {
       method: "PATCH",
@@ -255,6 +260,36 @@ export const orderApi = {
     requestJson<OrderResponse>(`/api/proxy/orders/${encodeURIComponent(orderId)}/cancel`, {
       method: "POST",
       body: JSON.stringify({ reason: reason || undefined }),
+    }),
+  reorder: (orderId: string, replace_cart = false) =>
+    requestJson<ReorderResponse>(`/api/proxy/orders/${encodeURIComponent(orderId)}/reorder`, {
+      method: "POST",
+      body: JSON.stringify({ replace_cart }),
+    }),
+};
+
+export const groupApi = {
+  list: () => requestJson<GroupOrderResponse[]>("/api/proxy/groups"),
+  create: (restaurant_id: string, title?: string) =>
+    requestJson<GroupOrderResponse>("/api/proxy/groups", {
+      method: "POST",
+      body: JSON.stringify({ restaurant_id, title: title || "Group Order" }),
+    }),
+  get: (code: string) =>
+    requestJson<GroupOrderResponse>(`/api/proxy/groups/${encodeURIComponent(code)}`),
+  addItem: (code: string, dish_id: string, quantity = 1, display_name?: string) =>
+    requestJson<GroupOrderResponse>(`/api/proxy/groups/${encodeURIComponent(code)}/items`, {
+      method: "POST",
+      body: JSON.stringify({ dish_id, quantity, display_name: display_name || undefined }),
+    }),
+  removeItem: (code: string, itemId: string) =>
+    requestJson<GroupOrderResponse>(
+      `/api/proxy/groups/${encodeURIComponent(code)}/items/${encodeURIComponent(itemId)}`,
+      { method: "DELETE" },
+    ),
+  checkout: (code: string) =>
+    requestJson<GroupCheckoutResponse>(`/api/proxy/groups/${encodeURIComponent(code)}/checkout`, {
+      method: "POST",
     }),
 };
 

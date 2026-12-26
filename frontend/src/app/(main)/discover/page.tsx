@@ -1,8 +1,9 @@
 "use client";
 
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { ChevronLeft, ChevronRight, Search, SlidersHorizontal } from "lucide-react";
+import { ChevronLeft, ChevronRight, Search, SlidersHorizontal, Users } from "lucide-react";
 import { RestaurantCard } from "@/components/restaurant/RestaurantCard";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -127,13 +128,21 @@ function DiscoverContent() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="font-display text-2xl font-bold text-zinc-900 sm:text-3xl">
-          Discover restaurants
-        </h1>
-        <p className="mt-1 text-sm text-zinc-500">
-          Browse real catalog listings with live IST availability and Haversine ETA estimates.
-        </p>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <h1 className="font-display text-2xl font-bold text-zinc-900 sm:text-3xl">
+            Discover restaurants
+          </h1>
+          <p className="mt-1 text-sm text-zinc-500">
+            Browse real catalog listings with live IST availability and Haversine ETA estimates.
+          </p>
+        </div>
+        <Link href="/group">
+          <Button variant="outline" size="sm">
+            <Users className="h-4 w-4" aria-hidden="true" />
+            Group orders
+          </Button>
+        </Link>
       </div>
 
       {/* Filters Card */}

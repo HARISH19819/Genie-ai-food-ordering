@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -9,14 +10,17 @@ import {
   Loader2,
   Package,
   RefreshCw,
+  RotateCcw,
+  ShieldCheck,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError, orderApi } from "@/lib/api/client";
+import { useCartStore } from "@/stores/cartStore";
 import { emitSync, useAutoSync } from "@/lib/utils/liveSync";
-import { formatDateTime, formatINR } from "@/lib/utils/format";
+import { formatAllergenLabel, formatDateTime, formatINR } from "@/lib/utils/format";
 import type { OrderResponse, OrderStatus } from "@/types/api";
 
 const LIFECYCLE_STEPS: OrderStatus[] = [
@@ -57,11 +61,32 @@ function statusBadgeVariant(status: OrderStatus) {
   return "warning";
 }
 
+function buildSafetyReceipt(order: OrderResponse): string {
+  if (!order.items.length) return "Snapshot verified";
+  const allJain = order.items.every((i) => i.jain_friendly_snapshot);
+  const allVeg = order.items.every((i) => i.veg_type_snapshot === "veg");
+  const dietLabel = allJain ? "Jain-friendly" : allVeg ? "Veg" : "Mixed diet";
+  const present = new Set<string>();
+  for (const item of order.items) {
+    for (const a of item.allergens_snapshot || []) {
+      present.add(a.toLowerCase());
+    }
+  }
+  const freeNote =
+    present.size === 0
+      ? "Allergen-free snapshot"
+      : `Contains: ${Array.from(present).map(formatAllergenLabel).join(", ")}`;
+  return `${dietLabel} · ${freeNote}`;
+}
+
 export default function OrdersPage() {
+  const router = useRouter();
+  const setCart = useCartStore((s) => s.setCart);
   const [orders, setOrders] = useState<OrderResponse[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
+  const [reorderingId, setReorderingId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
@@ -120,6 +145,34 @@ export default function OrdersPage() {
       );
     } finally {
       setCancellingId(null);
+    }
+  }
+
+  async function handleReorder(orderId: string) {
+    setFeedback(null);
+    setReorderingId(orderId);
+    try {
+      const res = await orderApi.reorder(orderId, false);
+      setCart(res.cart);
+      emitSync("cart", { notifySelf: false });
+      if (res.skipped.length > 0) {
+        const names = res.skipped.map((s) => `${s.dish_name} (${s.reason})`).join("; ");
+        setFeedback(`Added ${res.added_count} item(s). Skipped: ${names}`);
+      } else {
+        router.push("/cart");
+      }
+    } catch (err) {
+      if (err instanceof ApiError && err.code === "cross_restaurant_cart_conflict") {
+        setFeedback(
+          "Your cart has items from another restaurant. Clear your cart first to reorder this meal.",
+        );
+      } else {
+        setFeedback(
+          err instanceof ApiError ? err.message : "Unable to reorder right now.",
+        );
+      }
+    } finally {
+      setReorderingId(null);
     }
   }
 
@@ -235,6 +288,12 @@ export default function OrdersPage() {
                   </div>
                 )}
 
+                {/* Safety Receipt Badge */}
+                <div className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50/70 px-3 py-1 text-[11px] font-medium text-emerald-800">
+                  <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600" aria-hidden="true" />
+                  <span>{buildSafetyReceipt(order)}</span>
+                </div>
+
                 {/* Items */}
                 <div className="rounded-xl border border-stone-100 bg-stone-50/60 p-3 text-xs space-y-1">
                   {order.items.map((item) => (
@@ -268,16 +327,33 @@ export default function OrdersPage() {
                   </div>
                 </div>
 
-                {cancelInfo.showRow && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-stone-100 pt-3">
-                    <p className="text-xs text-zinc-500">
-                      {cancelInfo.isExpired
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-stone-100 pt-3">
+                  <p className="text-xs text-zinc-500">
+                    {cancelInfo.showRow
+                      ? cancelInfo.isExpired
                         ? `Cancellation is not available now (${CANCEL_WINDOW_MINUTES}-minute cancellation window has expired).`
                         : cancelInfo.minutesLeft > 0
                           ? `Cancellable for ~${cancelInfo.minutesLeft} min (${CANCEL_WINDOW_MINUTES} min limit).`
-                          : `Cancellable within ${CANCEL_WINDOW_MINUTES} min of placing.`}
-                    </p>
-                    {cancelInfo.canCancel && (
+                          : `Cancellable within ${CANCEL_WINDOW_MINUTES} min of placing.`
+                      : "Order re-validates live prices, hours & diet on reorder."}
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={reorderingId === order.id}
+                      onClick={() => handleReorder(order.id)}
+                    >
+                      {reorderingId === order.id ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <>
+                          <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                          Reorder
+                        </>
+                      )}
+                    </Button>
+                    {cancelInfo.showRow && cancelInfo.canCancel && (
                       <Button
                         variant="outline"
                         size="sm"
@@ -292,7 +368,7 @@ export default function OrdersPage() {
                       </Button>
                     )}
                   </div>
-                )}
+                </div>
               </Card>
             );
           })}

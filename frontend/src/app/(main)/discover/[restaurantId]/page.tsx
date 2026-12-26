@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -14,6 +14,7 @@ import {
   Plus,
   ShoppingBag,
   Star,
+  Users,
 } from "lucide-react";
 import { VegTypeBadge } from "@/components/menu/DietBadge";
 import { Badge } from "@/components/ui/badge";
@@ -25,6 +26,7 @@ import {
   ApiError,
   cartApi,
   getSafeAlternativesFromError,
+  groupApi,
   restaurantApi,
 } from "@/lib/api/client";
 import { useCartStore } from "@/stores/cartStore";
@@ -34,13 +36,16 @@ import {
   formatINR,
   formatPriceBand,
   formatSpiceLabel,
+  getOpensAtLabel,
 } from "@/lib/utils/format";
 import type { Dish, RestaurantMenuResponse } from "@/types/api";
 
 export default function RestaurantMenuPage() {
   const params = useParams<{ restaurantId: string }>();
+  const router = useRouter();
   const restaurantId = params.restaurantId;
   const setCart = useCartStore((s) => s.setCart);
+  const [creatingGroup, setCreatingGroup] = useState(false);
 
   const [menu, setMenu] = useState<RestaurantMenuResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -183,13 +188,46 @@ export default function RestaurantMenuPage() {
                 <Clock className="h-3.5 w-3.5" aria-hidden="true" />
                 {!isDeliverable
                   ? "Out of delivery area"
-                  : r.eta_minutes
-                    ? `${r.eta_minutes} min est.`
-                    : r.open_hours}
-                {isDeliverable && r.distance_km != null ? ` (${r.distance_km} km)` : ""}
+                  : !r.is_available
+                    ? getOpensAtLabel(r.open_hours, r.is_open)
+                    : r.eta_minutes
+                      ? `${r.eta_minutes} min est.`
+                      : r.open_hours}
+                {isDeliverable && r.is_available && r.distance_km != null ? ` (${r.distance_km} km)` : ""}
               </span>
               <span>Hours: {r.open_hours}</span>
             </div>
+            {isDeliverable && r.is_available && (
+              <div className="pt-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={creatingGroup}
+                  onClick={async () => {
+                    setCreatingGroup(true);
+                    try {
+                      const g = await groupApi.create(r.id, `${r.name} Group Order`);
+                      router.push(`/group/${encodeURIComponent(g.share_code)}`);
+                    } catch (err) {
+                      setCartFeedback({
+                        message:
+                          err instanceof ApiError ? err.message : "Could not start group order.",
+                        alternatives: [],
+                      });
+                    } finally {
+                      setCreatingGroup(false);
+                    }
+                  }}
+                >
+                  {creatingGroup ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Users className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                  Start Group Order
+                </Button>
+              </div>
+            )}
           </div>
 
           <div className="flex items-center gap-3">

@@ -6,6 +6,7 @@ import {
   AlertCircle,
   CheckCircle2,
   Clock,
+  CloudSun,
   Loader2,
   MessageSquarePlus,
   Mic,
@@ -34,6 +35,7 @@ import type {
   OrderMemoryResponse,
   OrderResponse,
   ToolActivityItem,
+  WeatherSuggestion,
 } from "@/types/api";
 
 interface BrowserSpeechRecognition {
@@ -90,6 +92,7 @@ function speakText(text: string, lang: "en-IN" | "hi-IN") {
 export default function ChatPage() {
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [memory, setMemory] = useState<OrderMemoryResponse | null>(null);
+  const [weather, setWeather] = useState<WeatherSuggestion | null>(null);
   const [activeOrder, setActiveOrder] = useState<OrderResponse | null>(null);
   const [voiceEnabled, setVoiceEnabled] = useState(false);
   const [voiceLang, setVoiceLang] = useState<"en-IN" | "hi-IN">("en-IN");
@@ -124,11 +127,13 @@ export default function ChatPage() {
 
   const loadLiveContext = useCallback(async () => {
     try {
-      const [memRes, ordersRes] = await Promise.allSettled([
+      const [memRes, ordersRes, weatherRes] = await Promise.allSettled([
         profileApi.memory(),
         orderApi.list({ page: 1, page_size: 5, sort: "newest" }),
+        profileApi.weather(),
       ]);
       if (memRes.status === "fulfilled") setMemory(memRes.value);
+      if (weatherRes.status === "fulfilled" && weatherRes.value) setWeather(weatherRes.value);
       if (ordersRes.status === "fulfilled") {
         const live = ordersRes.value.items.find(
           (o) => o.status !== "DELIVERED" && o.status !== "CANCELLED",
@@ -552,10 +557,22 @@ export default function ChatPage() {
                 </p>
               </div>
               <div className="space-y-2 w-full">
-                <p className="inline-flex items-center gap-1.5 rounded-full bg-orange-50 px-3 py-1 text-[11px] font-medium text-orange-700">
-                  <Clock className="h-3 w-3" aria-hidden="true" />
-                  {timeContext.label}
-                </p>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <p className="inline-flex items-center gap-1.5 rounded-full bg-orange-50 px-3 py-1 text-[11px] font-medium text-orange-700">
+                    <Clock className="h-3 w-3" aria-hidden="true" />
+                    {timeContext.label}
+                  </p>
+                  {weather && (
+                    <button
+                      type="button"
+                      onClick={() => sendMessage(weather.prompt)}
+                      className="inline-flex items-center gap-1.5 rounded-full border border-sky-200 bg-sky-50 px-3 py-1 text-[11px] font-medium text-sky-800 hover:bg-sky-100 cursor-pointer"
+                    >
+                      <CloudSun className="h-3 w-3" aria-hidden="true" />
+                      {weather.city} {weather.temperature_c}°C · {weather.condition}
+                    </button>
+                  )}
+                </div>
                 {memory?.usual_suggestion && (
                   <button
                     type="button"

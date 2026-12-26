@@ -21,11 +21,11 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
-import { ApiError, cartApi, orderApi } from "@/lib/api/client";
+import { ApiError, cartApi, orderApi, profileApi } from "@/lib/api/client";
 import { useCartStore } from "@/stores/cartStore";
-import { emitSync } from "@/lib/utils/liveSync";
+import { emitSync, useAutoSync } from "@/lib/utils/liveSync";
 import { formatDateTime, formatINR } from "@/lib/utils/format";
-import type { OrderPreviewResponse, OrderResponse } from "@/types/api";
+import type { OrderPreviewResponse, OrderResponse, UserProfile } from "@/types/api";
 
 export default function CartPage() {
   const router = useRouter();
@@ -39,11 +39,17 @@ export default function CartPage() {
   const [highValueChecked, setHighValueChecked] = useState(false);
   const [placing, setPlacing] = useState(false);
   const [placedOrder, setPlacedOrder] = useState<OrderResponse | null>(null);
+  const [profile, setProfile] = useState<UserProfile | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     void refresh();
+    profileApi.get().then(setProfile).catch(() => {});
   }, [refresh]);
+
+  useAutoSync(["profile"], () => {
+    profileApi.get().then(setProfile).catch(() => {});
+  });
 
   function invalidateLocalPreview() {
     setPreview(null);
@@ -347,6 +353,46 @@ export default function CartPage() {
                 <span>{formatINR(preview ? preview.total_amount : cart.estimated_total)}</span>
               </div>
             </div>
+
+            {(() => {
+              const budgetNum = profile?.default_budget != null ? Number(profile.default_budget) : 0;
+              if (!Number.isFinite(budgetNum) || budgetNum <= 0) return null;
+              const currentTotal = Number(preview ? preview.total_amount : cart.estimated_total);
+              const pct = Math.min(100, Math.round((currentTotal / budgetNum) * 100));
+              const over = currentTotal > budgetNum;
+              const near = !over && pct >= 85;
+              return (
+                <div
+                  className={`space-y-1.5 rounded-xl border p-3 text-xs ${
+                    over
+                      ? "border-red-200 bg-red-50/70 text-red-800"
+                      : near
+                        ? "border-amber-200 bg-amber-50/70 text-amber-900"
+                        : "border-emerald-200 bg-emerald-50/60 text-emerald-900"
+                  }`}
+                >
+                  <div className="flex items-center justify-between font-medium">
+                    <span>Budget tracker</span>
+                    <span>
+                      {formatINR(currentTotal)} / {formatINR(budgetNum)}
+                    </span>
+                  </div>
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/80">
+                    <div
+                      className={`h-full rounded-full transition-all ${
+                        over ? "bg-red-500" : near ? "bg-amber-500" : "bg-emerald-500"
+                      }`}
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                  {over && (
+                    <p className="text-[11px]">
+                      Over your default budget by {formatINR(currentTotal - budgetNum)} (includes delivery &amp; 5% GST).
+                    </p>
+                  )}
+                </div>
+              );
+            })()}
 
             {preview && (
               <div className="space-y-2.5 rounded-xl border border-stone-200 bg-stone-50 p-3.5 text-xs text-zinc-600">

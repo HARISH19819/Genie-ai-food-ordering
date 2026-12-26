@@ -15,6 +15,7 @@ from app.api.auth import router as auth_router
 from app.api.carts import router as cart_router
 from app.api.chat import router as chat_router
 from app.api.eval import router as eval_router
+from app.api.groups import router as groups_router
 from app.api.menus import router as menus_router
 from app.api.orders import router as orders_router
 from app.api.profile import router as profile_router
@@ -37,6 +38,7 @@ OPENAPI_TAGS = [
     {"name": "menus", "description": "Restaurant dish menus preserving duplicate dish names and IDs."},
     {"name": "cart", "description": "Single-restaurant per-user carts with backend guardrails."},
     {"name": "orders", "description": "Checkout preview, confirmation placement, tracking, and cancellation."},
+    {"name": "groups", "description": "Shared-link group ordering with per-participant diet/allergen checks."},
     {"name": "chat", "description": "Gemini-powered Genie AI assistant, SSE streaming, and conversation management."},
 ]
 
@@ -126,6 +128,7 @@ def create_app() -> FastAPI:
     application.include_router(menus_router, prefix=settings.api_prefix)
     application.include_router(cart_router, prefix=settings.api_prefix)
     application.include_router(orders_router, prefix=settings.api_prefix)
+    application.include_router(groups_router, prefix=settings.api_prefix)
     application.include_router(chat_router, prefix=settings.api_prefix)
 
     # Mount the official MCP Streamable HTTP Starlette app directly at exact /mcp path

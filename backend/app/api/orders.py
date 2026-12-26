@@ -6,14 +6,19 @@ import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, status
+from sqlalchemy.orm import Session
 
 from app.api.dependencies import (
     get_checkout_service,
     get_current_user,
     get_order_service,
 )
+from app.core.database import get_db
+from app.core.exceptions import ConflictError
 from app.models import User
+from app.schemas.cart import AddCartItemRequest
 from app.schemas.common import ErrorDetail
+from app.schemas.group_order import ReorderRequest, ReorderResponse, ReorderSkippedItem
 from app.schemas.order import (
     CancelOrderRequest,
     OrderListResponse,
@@ -23,6 +28,7 @@ from app.schemas.order import (
     OrderTrackResponse,
     PlaceOrderRequest,
 )
+from app.services.cart_service import CartService
 from app.services.checkout_service import CheckoutService
 from app.services.order_service import OrderService
 
@@ -153,3 +159,57 @@ def cancel_order(
 ) -> OrderResponse:
     """Cancel an owned order while in PLACED or ACCEPTED status within the configured cutoff window."""
     return order_service.cancel_order(user=current_user, order_id=order_id, payload=payload)
+
+
+@router.post(
+    "/{order_id}/reorder",
+    response_model=ReorderResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Re-add items from a past order using live prices, open hours, and current diet/allergens",
+)
+def reorder_order(
+    order_id: uuid.UUID,
+    payload: ReorderRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    order_service: Annotated[OrderService, Depends(get_order_service)],
+    db: Annotated[Session, Depends(get_db)],
+) -> ReorderResponse:
+    """Revalidate every historical dish against live catalog, open hours, city, diet, and allergens."""
+    past = order_service.get_order(user=current_user, order_id=order_id)
+    cart_svc = CartService(db)
+    existing_cart = cart_svc.get_cart(user=current_user)
+
+    if (
+        existing_cart.restaurant_id is not None
+        and existing_cart.restaurant_id != past.restaurant_id
+    ):
+        if not payload.replace_cart:
+            raise ConflictError(
+                "Your cart contains items from another restaurant. Clear it or pass replace_cart=true to reorder.",
+                code="cross_restaurant_cart_conflict",
+            )
+        cart_svc.clear_cart(user=current_user)
+
+    added_count = 0
+    skipped: list[ReorderSkippedItem] = []
+    for item in past.items:
+        try:
+            cart_svc.add_item(
+                user=current_user,
+                payload=AddCartItemRequest(dish_id=item.dish_id, quantity=item.quantity),
+            )
+            added_count += item.quantity
+        except Exception as exc:
+            skipped.append(
+                ReorderSkippedItem(
+                    dish_id=item.dish_id,
+                    dish_name=item.dish_name_snapshot,
+                    reason=getattr(exc, "message", str(exc)),
+                )
+            )
+
+    return ReorderResponse(
+        cart=cart_svc.get_cart(user=current_user),
+        added_count=added_count,
+        skipped=skipped,
+    )

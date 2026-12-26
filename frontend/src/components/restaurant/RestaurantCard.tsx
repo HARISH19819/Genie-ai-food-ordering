@@ -2,7 +2,7 @@ import Link from "next/link";
 import { Clock, MapPin, Star, UtensilsCrossed } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
-import { formatINR, formatPriceBand } from "@/lib/utils/format";
+import { formatINR, formatPriceBand, getOpensAtLabel } from "@/lib/utils/format";
 import type { RestaurantSummary } from "@/types/api";
 
 const CUISINE_ACCENTS: Record<string, string> = {
@@ -79,9 +79,11 @@ export function RestaurantCard({ restaurant }: { restaurant: RestaurantSummary }
               <Clock className="h-3.5 w-3.5" aria-hidden="true" />
               {restaurant.deliverable_to_user === false
                 ? "Out of delivery area"
-                : restaurant.eta_minutes
-                  ? `${restaurant.eta_minutes} min est.`
-                  : restaurant.open_hours}
+                : !restaurant.is_available
+                  ? getOpensAtLabel(restaurant.open_hours, restaurant.is_open)
+                  : restaurant.eta_minutes
+                    ? `${restaurant.eta_minutes} min est.`
+                    : restaurant.open_hours}
             </span>
             <span>{restaurant.open_hours}</span>
           </div>

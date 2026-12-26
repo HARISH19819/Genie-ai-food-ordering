@@ -11,9 +11,11 @@ from app.api.dependencies import get_current_user, get_profile_service
 from app.core.database import get_db
 from app.models import User
 from app.schemas.common import ErrorDetail
+from app.schemas.group_order import WeatherSuggestionResponse
 from app.schemas.profile import OrderMemoryResponse, ProfileResponse, ProfileUpdateRequest
 from app.services.memory_service import compute_order_memory
 from app.services.profile_service import ProfileService
+from app.services.weather_service import get_city_weather_suggestion
 
 router = APIRouter(prefix="/profile", tags=["profile"])
 
@@ -70,3 +72,20 @@ def get_order_memory(
 ) -> OrderMemoryResponse:
     """Return favorite restaurants, dishes, cuisines, and a 'your usual' prompt."""
     return compute_order_memory(db, user_id=current_user.id)
+
+
+@router.get(
+    "/weather",
+    response_model=WeatherSuggestionResponse | None,
+    status_code=status.HTTP_200_OK,
+    summary="Get weather-aware food suggestion for the user's city (Open-Meteo)",
+)
+def get_weather_suggestion(
+    current_user: Annotated[User, Depends(get_current_user)],
+) -> WeatherSuggestionResponse | None:
+    """Return current temperature, condition, and food-mood prompt for the user's city."""
+    city = current_user.profile.city if current_user.profile else "Bengaluru"
+    data = get_city_weather_suggestion(city)
+    if data is None:
+        return None
+    return WeatherSuggestionResponse(**data)

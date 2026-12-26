@@ -5,6 +5,7 @@ import {
   formatINR,
   formatPriceBand,
   formatSpiceLabel,
+  getOpensAtLabel,
 } from "@/lib/utils/format";
 
 describe("format helpers", () => {
@@ -20,6 +21,14 @@ describe("format helpers", () => {
     expect(formatAllergenLabel("tree_nut")).toBe("Tree Nut");
     expect(formatSpiceLabel(0)).toBe("No spice");
     expect(formatSpiceLabel(5)).toBe("Extra spicy");
+  });
+
+  it("formats IST reopening countdown for closed restaurants", () => {
+    // 08:30 IST = 03:00 UTC -> opens at 10:00 IST in 1h 30m
+    expect(
+      getOpensAtLabel("10:00-23:00", true, new Date("2026-12-26T03:00:00Z")),
+    ).toBe("Opens at 10:00 IST (in 1h 30m)");
+    expect(getOpensAtLabel("10:00-23:00", false)).toBe("Closed (unavailable)");
   });
 });
 
