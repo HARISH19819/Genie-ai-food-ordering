@@ -43,6 +43,7 @@ from app.agent.tool_executor import MCPToolExecutor
 from app.core.config import get_settings
 from app.core.exceptions import AppError
 from app.models import Conversation, User
+from app.services.memory_service import format_memory_prompt_summary
 
 MCPClientFactory = Callable[[str], AbstractAsyncContextManager[GenieMCPClient]]
 
@@ -310,6 +311,11 @@ class GenieAgentService:
 
     def _build_prompt(self, conv: Conversation, user: User) -> str:
         p = user.profile
+        memory_summary: str | None = None
+        try:
+            memory_summary = format_memory_prompt_summary(self._db, user_id=user.id)
+        except Exception:
+            memory_summary = None
         return build_system_prompt(
             user_city=p.city if p else None,
             user_diet=p.diet if p else None,
@@ -320,6 +326,7 @@ class GenieAgentService:
             requires_high_value_confirm=bool(conv.pending_requires_high_value_confirm),
             pending_user_approved=bool(conv.pending_user_approved),
             pending_high_value_approved=bool(conv.pending_high_value_approved),
+            order_memory_summary=memory_summary,
         )
 
     async def run_chat(

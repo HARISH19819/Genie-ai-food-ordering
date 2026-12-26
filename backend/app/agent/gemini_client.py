@@ -11,7 +11,7 @@ Never prints or logs API keys and never returns fake responses when
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 import logging
 from typing import Any, Protocol
@@ -19,12 +19,22 @@ from typing import Any, Protocol
 from google import genai
 from google.genai import errors as genai_errors
 from google.genai import types
+import httpx
 
 from app.agent.mcp_client import MCPToolDefinition
 from app.core.config import get_settings
 from app.core.exceptions import AppError, ServiceUnavailableError
 
 logger = logging.getLogger(__name__)
+
+UsageObserver = Callable[[str, int, int, int], None]
+_usage_observer: UsageObserver | None = None
+
+
+def set_usage_observer(observer: UsageObserver | None) -> None:
+    """Register an optional non-sensitive token-usage hook (used by evals/run_evals.py)."""
+    global _usage_observer
+    _usage_observer = observer
 
 RETRYABLE_GEMINI_ERROR_CODES = frozenset(
     {"gemini_overloaded", "gemini_rate_limited", "gemini_timeout"}
@@ -168,10 +178,15 @@ def _translate_genai_error(exc: Exception) -> ServiceUnavailableError:
                 code="gemini_api_error",
                 details={"status_code": status} if status else None,
             )
-    elif isinstance(exc, TimeoutError):
+    elif isinstance(exc, (TimeoutError, httpx.TimeoutException)):
         translated = ServiceUnavailableError(
             "Gemini API request timed out.",
             code="gemini_timeout",
+        )
+    elif isinstance(exc, httpx.TransportError):
+        translated = ServiceUnavailableError(
+            "Gemini API connection was temporarily interrupted.",
+            code="gemini_overloaded",
         )
     else:
         translated = ServiceUnavailableError(
@@ -207,6 +222,16 @@ def _log_usage_metadata(model: str, response: Any) -> None:
         output_tokens,
         total_tokens,
     )
+    if _usage_observer is not None:
+        try:
+            _usage_observer(
+                model,
+                int(prompt_tokens or 0),
+                int(output_tokens or 0),
+                int(total_tokens or 0),
+            )
+        except Exception:
+            pass
 
 
 class GoogleGeminiClient:

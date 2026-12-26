@@ -1,6 +1,6 @@
 # Genie — System Architecture
 
-Genie is an AI-powered food ordering platform built for the **India AI Open 2026** hackathon by AccioJob. This document defines the Phase 1 target architecture covering the Next.js frontend, FastAPI commerce backend, PostgreSQL schema, authenticated Streamable HTTP MCP server, security boundaries, and deployment topology.
+Genie is an AI-powered food ordering platform built for the **India AI Open 2026** hackathon by AccioJob. It pairs a **Next.js 15** storefront (Vercel), a **FastAPI + PostgreSQL (Neon)** authoritative commerce backend, an authenticated **Streamable HTTP MCP server** mounted at `/mcp` inside the same Render web service (`--workers 1`), and a **Gemini (`gemini-3.5-flash-lite`)** agent orchestrating all 8 MCP tools.
 
 ## 1. High-Level Architecture
 
@@ -42,7 +42,7 @@ flowchart LR
 
 ### Core Architectural Principle: Single Source of Truth
 
-The **FastAPI Commerce Backend** owns 100% of business logic, authorization, diet/allergen enforcement, cart versioning, confirmation lifecycle, pricing, ETA calculation, and persistence. The **MCP server** is a thin, authenticated protocol adapter over the commerce API — it never queries the database directly and never duplicates commerce rules.
+The **FastAPI Commerce Backend** owns 100% of business logic, authorization, diet/allergen enforcement, cart versioning, confirmation lifecycle, pricing, ETA calculation, and persistence. The **MCP server** is a thin, authenticated protocol adapter sharing the exact same backend domain services via request-scoped database sessions — it never duplicates commerce rules.
 
 ## 2. Component Responsibilities
 
@@ -230,7 +230,8 @@ All business and safety rules are **backend-enforced** — the LLM is never the 
 
 ## 9. Deployment Architecture
 
-- **Frontend (`frontend/`):** Deployed on **Vercel** with `NEXT_PUBLIC_API_BASE_URL` and `NEXT_PUBLIC_MCP_BASE_URL`.
-- **Commerce Backend (`backend/`):** Deployed as a **Render** Web Service running `uvicorn app.main:app` with Alembic migrations run during release/pre-deploy.
-- **MCP Server (`backend/app/mcp/`):** Deployed as a separate **Render** Web Service exposing `/mcp` over Streamable HTTP, configured with `COMMERCE_API_BASE_URL` pointing to the Commerce Backend.
-- **Database:** **Neon PostgreSQL** with TLS (`?sslmode=require`) and pooled connection string for production.
+- **Frontend (`frontend/`):** Deployed on **Vercel** (`https://genie-ai-food-ordering.vercel.app`) using Next.js 15 App Router with an HttpOnly `SameSite=Lax; Secure` BFF proxy (`BACKEND_API_BASE_URL`, `COOKIE_SECURE=true`), live cross-tab auto-sync (`BroadcastChannel` + visibility-aware polling), and `/api/health` cold-start warmup.
+- **Commerce Backend + Remote MCP Server (`backend/`):** Deployed as a single **Render** Web Service (`https://genie-backend-a42e.onrender.com`, MCP at `/mcp`) running `uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1` (`--workers 1` keeps MCP Streamable HTTP session state consistent in-process).
+- **Database:** **Neon PostgreSQL** with TLS (`?sslmode=require`), Alembic migrations (12 tables: 10 commerce/auth tables + `conversations` and `conversation_messages`), and idempotent seeding from canonical `data/seed/restaurants.json` and `data/seed/dishes.json`.
+- **Same-City Delivery & Auto-Progressing Simulator:** Cross-city restaurants are marked `deliverable_to_user=false` (omitting cross-city ETAs and rejecting cart/preview/place with `409 outside_delivery_area`). Orders automatically advance along `PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED` at 10% / 25% / 65% / 100% of `eta_minutes` on read/track.
+- **Good-to-Have & Bonus Extensions:** Per-user preference memory (`GET /api/profile/memory`, G2), live active-order banner inside `/chat` (G3), browser-native Web Speech API voice ordering (`en-IN` mic + speaker), Hinglish intent parsing & replies, and IST time-of-day smart suggestions.

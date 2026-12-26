@@ -6,6 +6,7 @@ import type {
   DietType,
   ErrorDetail,
   OrderListResponse,
+  OrderMemoryResponse,
   OrderPreviewResponse,
   OrderResponse,
   OrderTrackResponse,
@@ -166,6 +167,7 @@ export const authApi = {
 
 export const profileApi = {
   get: () => requestJson<UserProfile>("/api/proxy/profile"),
+  memory: () => requestJson<OrderMemoryResponse>("/api/proxy/profile/memory"),
   update: (payload: ProfileUpdatePayload) =>
     requestJson<UserProfile>("/api/proxy/profile", {
       method: "PATCH",

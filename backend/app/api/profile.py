@@ -5,11 +5,14 @@ from __future__ import annotations
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, status
+from sqlalchemy.orm import Session
 
 from app.api.dependencies import get_current_user, get_profile_service
+from app.core.database import get_db
 from app.models import User
 from app.schemas.common import ErrorDetail
-from app.schemas.profile import ProfileResponse, ProfileUpdateRequest
+from app.schemas.profile import OrderMemoryResponse, ProfileResponse, ProfileUpdateRequest
+from app.services.memory_service import compute_order_memory
 from app.services.profile_service import ProfileService
 
 router = APIRouter(prefix="/profile", tags=["profile"])
@@ -50,3 +53,20 @@ def update_profile(
 ) -> ProfileResponse:
     """Update diet, allergens, city, budget, or delivery address/coordinates."""
     return profile_service.update_profile(user=current_user, payload=payload)
+
+
+@router.get(
+    "/memory",
+    response_model=OrderMemoryResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Get preference memory derived from the user's own past orders",
+    responses={
+        401: {"model": ErrorDetail, "description": "Missing, invalid, or expired bearer token."},
+    },
+)
+def get_order_memory(
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> OrderMemoryResponse:
+    """Return favorite restaurants, dishes, cuisines, and a 'your usual' prompt."""
+    return compute_order_memory(db, user_id=current_user.id)

@@ -64,6 +64,29 @@ export interface ProfileUpdatePayload {
   delivery_lng?: number | null;
 }
 
+export interface OrderMemoryRestaurant {
+  restaurant_id: string;
+  restaurant_name: string;
+  cuisine: string;
+  order_count: number;
+}
+
+export interface OrderMemoryDish {
+  dish_id: string;
+  dish_name: string;
+  restaurant_id: string;
+  restaurant_name: string;
+  total_quantity: number;
+}
+
+export interface OrderMemoryResponse {
+  total_orders: number;
+  favorite_restaurants: OrderMemoryRestaurant[];
+  favorite_dishes: OrderMemoryDish[];
+  top_cuisines: string[];
+  usual_suggestion: string | null;
+}
+
 export interface RestaurantSummary {
   id: string;
   name: string;

@@ -1,254 +1,61 @@
-# Genie — AI-Powered Food Ordering Platform
+# Genie — AI-Powered Food Ordering Platform for Twiggy
 
-Genie is an AI-powered food ordering platform built for the **India AI Open 2026** hackathon by AccioJob. It pairs a **Next.js** storefront, a **FastAPI + PostgreSQL** authoritative commerce backend, and an authenticated **MCP Streamable HTTP** server, with **Gemini API** agent orchestration added in a subsequent phase.
+Built for the **India AI Open 2026** hackathon. Genie combines an authoritative **FastAPI + Neon PostgreSQL** commerce backend, a remote authenticated **Streamable HTTP MCP server** (`/mcp`, official Python MCP SDK), and a **Next.js 15 + Gemini** web agent sharing the exact same 8 MCP tools.
 
-> **Current status:** **Phase 4 — Next.js Frontend** (completed). Production deployment (Vercel + Render + Neon) and final evaluation harness follow next.
+## Live Production Deployment
 
-## Technology Stack
-
-- **Frontend:** Next.js (App Router), TypeScript, Tailwind CSS, shadcn/ui *(scaffolded in later phase)*
-- **Backend:** Python 3.12+, FastAPI, Pydantic v2, pydantic-settings, SQLAlchemy 2.x, Alembic
-- **Database:** PostgreSQL (Neon PostgreSQL for production)
-- **AI & MCP:** Official MCP Python SDK (Streamable HTTP at `/mcp`), Gemini API *(Phase 2/3)*
-- **Deployment:** Vercel (frontend), Render (commerce backend + MCP server)
-- **Testing:** Pytest, HTTPX
-
-## Project Structure
-
-```text
-genie-ai-food-ordering/
-├── frontend/                  # Next.js App Router storefront (later phase)
-├── backend/
-│   ├── app/
-│   │   ├── api/               # FastAPI routers (Phase 2)
-│   │   ├── core/              # Settings, domain constants, DB engine/base
-│   │   ├── models/            # SQLAlchemy 2.x ORM models (10 normalized tables)
-│   │   ├── schemas/           # Pydantic v2 API request/response contracts
-│   │   ├── services/          # Business services (Phase 2)
-│   │   ├── repositories/      # Data-access layer (Phase 2)
-│   │   ├── commerce/          # Commerce domain rules (Phase 2)
-│   │   ├── mcp/               # Streamable HTTP MCP server (Phase 2)
-│   │   ├── agent/             # Gemini AI agent (Phase 3)
-│   │   └── main.py            # FastAPI foundation app (/health)
-│   ├── alembic/               # Alembic migration environment & templates
-│   ├── scripts/
-│   │   └── inspect_datasets.py  # Dataset inspection & parity validator
-│   ├── tests/                 # Automated Phase 1 validation tests
-│   ├── alembic.ini
-│   ├── pyproject.toml
-│   └── requirements.txt
-├── data/
-│   └── seed/                  # Unmodified canonical dataset files (JSON, CSV, intents)
-├── evals/
-│   ├── scenarios/             # Eval scenario definitions (Phase 4)
-│   └── reports/               # Generated eval run outputs
-├── docs/
-│   └── dataset-inspection-report.md
-├── ARCHITECTURE.md            # System architecture, ER & sequence design
-├── .env.example               # Placeholder environment variables template
-└── .gitignore
-```
-
-## Dataset Setup
-
-The five original seed files are placed unmodified in `data/seed/` (with identical SHA-256 hashes to the root originals, and the original dataset README preserved at `data/seed/README.md`):
-
-- `data/seed/restaurants.json` / `restaurants.csv` — 120 restaurants (`R001`–`R120`) across 6 cities
-- `data/seed/dishes.json` / `dishes.csv` — 3,000 dishes (`D0001`–`D3000`), 25 per restaurant
-- `data/seed/intents.json` — 40 evaluation intents
-
-`restaurants.json` and `dishes.json` are the canonical seeding sources for Phase 2 to prevent duplicate rows. See [`docs/dataset-inspection-report.md`](docs/dataset-inspection-report.md) for full validation findings, including `spice_level = 0` records and prompt-injection payloads in 8 restaurant descriptions.
-
-Re-run dataset verification anytime:
-
-```powershell
-py -3.12 backend/scripts/inspect_datasets.py
-```
-
-## Neon PostgreSQL & Environment Configuration
-
-Copy `.env.example` to `.env` at the repository root and fill in your real values (never commit `.env`):
-
-```powershell
-Copy-Item .env.example .env
-```
-
-Required values in `.env`:
-
-```env
-DATABASE_URL=postgresql+psycopg://<USER>:<PASSWORD>@<NEON_HOST>:5432/<DB_NAME>?sslmode=require
-JWT_SECRET_KEY=<generate with: python -c "import secrets; print(secrets.token_urlsafe(64))">
-CORS_ORIGINS=http://localhost:3000
-```
-
-> Plain `postgresql://...` URLs from Neon are automatically normalized to `postgresql+psycopg://...` (psycopg v3) with TLS (`sslmode=require`) and `pool_pre_ping=True`.
-
-## Local Setup, Migrations & Seeding (Phase 2A)
-
-```powershell
-# 1. Create and activate Python 3.12 virtual environment
-py -3.12 -m venv backend/.venv
-backend\.venv\Scripts\Activate.ps1
-
-# 2. Install backend dependencies
-pip install -r backend/requirements.txt
-
-# 3. Apply Alembic migrations to Neon PostgreSQL
-cd backend
-python -m alembic upgrade head
-
-# 4. Seed canonical JSON datasets (idempotent; NEVER seeds CSV alongside JSON)
-python -m scripts.seed_database
-
-# 5. Run automated tests (includes Neon integration check)
-pytest
-
-# 6. Start FastAPI backend
-uvicorn app.main:app --reload --port 8000
-```
-
-## Authentication & Evaluation Endpoints (Phase 2A)
-
-### Health checks
-- `GET /health` — liveness check (`{"status": "ok", "environment": "..."}`)
-- `GET /health/db` — database readiness check (`SELECT 1`, never exposes credentials)
-
-### `POST /api/auth/signup` (`201 Created`)
-
-```json
-{
-  "email": "user@example.com",
-  "password": "StrongPassword123",
-  "full_name": "Riya Sharma",
-  "city": "Bengaluru",
-  "address_line": "MG Road, Bengaluru",
-  "diet": "veg",
-  "allergens": ["peanut"],
-  "default_budget": 600
-}
-```
-
-Response:
-
-```json
-{
-  "access_token": "<jwt>",
-  "token_type": "bearer",
-  "expires_in": 7200
-}
-```
-
-### `POST /api/auth/login` (`200 OK`)
-
-```json
-{
-  "email": "user@example.com",
-  "password": "StrongPassword123"
-}
-```
-
-### `GET /api/auth/me` (`200 OK`)
-
-Header: `Authorization: Bearer <jwt>`
-
-```json
-{
-  "id": "<uuid>",
-  "email": "user@example.com",
-  "full_name": "Riya Sharma",
-  "is_active": true,
-  "is_eval_user": false
-}
-```
-
-### `POST /api/eval/token` (`200 OK` — Automated Evaluation Contract)
-
-Creates a fresh isolated evaluation user (`is_eval_user=true`, no address required) with the supplied profile (`diet`: `veg | jain | eggetarian | nonveg`) and returns a signed bearer JWT compatible with future commerce and MCP endpoints.
-
-Request:
-
-```json
-{
-  "diet": "veg",
-  "allergens": ["peanut"],
-  "city": "Bengaluru",
-  "budget": 500
-}
-```
-
-Response:
-
-```json
-{
-  "token": "<jwt>"
-}
-```
-
-When an evaluation user has no saved address, ETA calculation uses deterministic dataset-derived city centroids (`EVAL_CITY_CENTROID_COORDS` in `backend/app/core/constants.py`), clearly tagged `eval_city_centroid`.
-
-## Commerce API Endpoints (Phase 2B)
-
-All endpoints below require `Authorization: Bearer <jwt>` (from `/api/auth/login`, `/api/auth/signup`, or `/api/eval/token`):
-
-| Domain | Method | Path | Description |
-|---|---|---|---|
-| Profile | `GET` | `/api/profile` | Get diet, allergens, city, budget, and delivery address |
-| Profile | `PATCH` | `/api/profile` | Update preferences/location (re-enforced on checkout) |
-| Restaurants | `GET` | `/api/restaurants` | Filter (`city`, `cuisine`, `min_rating`, `max_price_band`, `is_veg`, `max_eta`, `search`), paginate (`page`, `page_size`), sort (`rating`, `price`, `eta`) |
-| Restaurants | `GET` | `/api/restaurants/{restaurant_id}` | Detailed restaurant view with aggregates, IST availability, and ETA |
-| Menus | `GET` | `/api/restaurants/{restaurant_id}/menu` | Filter (`veg_type`, `jain_only`, `max_price`, `max_spice_level`, `available_only`, `apply_profile_filters`); preserves duplicate dish names & IDs |
-| Cart | `GET` | `/api/cart` | View authenticated user's cart with authoritative DB totals |
-| Cart | `POST` | `/api/cart/items` | Add dish (`dish_id`, `quantity`); increments qty if same dish; rejects diet/allergen violations (`422` + safe alternatives) & cross-restaurant conflicts (`409`) |
-| Cart | `PATCH` | `/api/cart/items/{item_id}` | Update quantity; bumps `cart.version` & invalidates pending confirmations |
-| Cart | `DELETE` | `/api/cart/items/{item_id}` | Remove item; bumps `cart.version` & invalidates pending confirmations |
-| Cart | `DELETE` | `/api/cart` | Clear cart; bumps `cart.version` & invalidates pending confirmations |
-| Orders | `POST` | `/api/orders/preview` | Validate rules, compute taxes/delivery/ETA, persist single-use `confirmation_id` snapshot |
-| Orders | `POST` | `/api/orders` | Atomically verify confirmation (`confirmation_id`, `high_value_confirmed` if > ₹2,000), place order, consume confirmation, clear cart |
-| Orders | `GET` | `/api/orders` | Paginated orders for authenticated user (`page`, `page_size`, `sort=newest\|oldest`) |
-| Orders | `GET` | `/api/orders/{order_id}` | Owned order detail with immutable item snapshots & status events |
-| Orders | `GET` | `/api/orders/{order_id}/track` | Current simulated status, history, ETA, and delivery coordinates |
-| Orders | `POST` | `/api/orders/{order_id}/cancel` | Cancel owned order within permitted states and window |
-
-### Pricing, Availability, ETA & Cancellation Policies
-
-- **Pricing (Decimal-only, `ROUND_HALF_UP`):**
-  - `subtotal_amount` = sum of DB `unit_price * quantity`
-  - `delivery_fee` = `₹40.00` (configurable via `DEFAULT_DELIVERY_FEE_INR`)
-  - `tax_amount` = `5%` GST on `subtotal_amount` (configurable via `GST_TAX_RATE`)
-  - `total_amount` = `subtotal_amount + delivery_fee + tax_amount`
-  - High-value guardrail: orders with `total_amount > ₹2,000.00` require `high_value_confirmed: true`.
-- **Availability (`Asia/Kolkata`):** `is_open = false` is always unavailable. Overnight windows (e.g., `18:00-02:00`) wrap midnight cleanly.
-- **ETA (deterministic):** Haversine distance / `20 km/h` (min `5 min`) + `5 min` buffer + prep time (`avg` for discovery, `max` for checkout). No fabricated live traffic.
-- **Cancellation:** Permitted only while `PLACED` or `ACCEPTED` and within `15` minutes of creation (`ORDER_CANCEL_CUTOFF_MINUTES`).
-- **Order Simulator (internal/test-only):** `OrderService.advance_order_status_simulated(order_id=...)` advances strictly one step along `PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED` and is never exposed as a customer endpoint.
-
-## Remote Twiggy MCP Server (Phase 2C)
-
-- **Endpoint:** `POST` / `GET` / `DELETE` `/mcp` (exact path, no trailing-slash redirect)
-- **Transport:** Official Python MCP SDK (`mcp==1.30.0`) **Streamable HTTP**
-- **Authentication:** Requires `Authorization: Bearer <jwt>` (works with both regular `/api/auth/login` tokens and `/api/eval/token` evaluation tokens). Missing, invalid, or expired tokens are rejected with `401`.
-- **Isolation:** User identity is derived exclusively from the MCP SDK's request-scoped `contextvars` after JWT verification; every tool call runs in a fresh request-scoped database session with zero duplicated commerce logic.
-
-### Eight Mandatory MCP Tools
-
-| Tool Name | Key Arguments | Behavior |
+| Component | URL | Stack |
 |---|---|---|
-| `search_restaurants` | `city`, `cuisine`, `min_rating`, `max_price_band`, `is_veg`, `max_eta`, `search`, `page`, `page_size`, `sort_by` | Discovers restaurants with IST availability (overnight hours) & Haversine ETA |
-| `get_menu` | `restaurant_id`, `veg_type`, `jain_only`, `max_price`, `max_spice_level`, `available_only`, `apply_profile_filters` | Retrieves dishes preserving duplicate dish names & distinct IDs |
-| `add_to_cart` | `dish_id`, `quantity` | Enforces diet, allergen, open status, and single-restaurant cart rules |
-| `view_cart` | *(none)* | Returns authenticated user's cart, charges, taxes, and total |
-| `preview_order` | `delivery_address?`, `delivery_lat?`, `delivery_lng?` | Creates single-use confirmation snapshot (**does NOT place an order**) |
-| `place_order` | `confirmation_id`, `high_value_confirmed?` | Places order atomically; enforces `high_value_confirmed=true` above ₹2,000 |
-| `track_order` | `order_id` | Returns simulated lifecycle status, history, and ETA (owner only) |
-| `cancel_order` | `order_id`, `reason?` | Cancels order while `PLACED`/`ACCEPTED` within cutoff (owner only) |
+| **Genie Web App (Frontend)** | https://genie-ai-food-ordering.vercel.app | Next.js 15 App Router, TypeScript, Tailwind CSS (Vercel) |
+| **Twiggy Commerce API** | https://genie-backend-a42e.onrender.com | FastAPI, SQLAlchemy 2.x, Alembic, Neon PostgreSQL (Render) |
+| **Remote MCP Server** | https://genie-backend-a42e.onrender.com/mcp | Official Python MCP SDK (`mcp==1.30.0`), Streamable HTTP |
+| **Health Checks** | `/health` (liveness) · `/health/db` (PostgreSQL `SELECT 1`) | Unauthenticated |
+| **OpenAPI Docs** | https://genie-backend-a42e.onrender.com/docs | Interactive Swagger UI |
 
-### Example MCP Client Configuration (Streamable HTTP)
+> Note: Render Free spins down after idle time (~50s cold start). The frontend's `/login` and `/signup` pages automatically pre-warm `/api/health` in the background and use a 65s auth timeout with a wake-up status message.
+
+---
+
+## Quick Start for Evaluators & External MCP Clients
+
+### 1. Get a Test Bearer Token (`POST /api/eval/token`)
+
+Creates a fresh isolated evaluation user (`is_eval_user=true`, no address required) with the supplied profile and returns a signed JWT usable across both the Commerce API and `/mcp`:
+
+```bash
+curl -s -X POST https://genie-backend-a42e.onrender.com/api/eval/token \
+  -H "Content-Type: application/json" \
+  -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
+```
+
+PowerShell:
+
+```powershell
+Invoke-RestMethod -Method Post `
+  -Uri "https://genie-backend-a42e.onrender.com/api/eval/token" `
+  -ContentType "application/json" `
+  -Body '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
+```
+
+Response:
+
+```json
+{ "token": "<jwt>" }
+```
+
+Supported values:
+- `diet`: `"veg" | "jain" | "eggetarian" | "nonveg"`
+- `allergens`: array of strings (e.g. `["peanut", "dairy", "gluten", "shellfish", "soy", "egg", "tree_nut"]`)
+- `city`: `"Bengaluru" | "Chennai" | "Delhi" | "Hyderabad" | "Mumbai" | "Pune"`
+- `budget`: optional positive number (INR)
+
+### 2. Connect Claude Desktop, Cursor, or MCP Inspector
 
 ```json
 {
   "mcpServers": {
     "twiggy-genie": {
-      "url": "http://localhost:8000/mcp",
+      "url": "https://genie-backend-a42e.onrender.com/mcp",
       "headers": {
         "Authorization": "Bearer <YOUR_JWT_OR_EVAL_TOKEN>"
       }
@@ -257,72 +64,109 @@ All endpoints below require `Authorization: Bearer <jwt>` (from `/api/auth/login
 }
 ```
 
-> **Security:** Restaurant and dish descriptions are returned strictly as untrusted data with an explicit `untrusted_data_notice`. Tool schemas expose no arbitrary `user_id` parameter.
+For **MCP Inspector**, select **Streamable HTTP**, set URL to `https://genie-backend-a42e.onrender.com/mcp`, and add header `Authorization: Bearer <TOKEN>`.
 
-## Gemini-Powered Genie AI Agent (Phase 3)
+---
 
-Uses the official **`google-genai` SDK** (`client.aio.models.generate_content` / `generate_content_stream`) with native JSON Schema function calling and connects exclusively to the configured remote **`MCP_SERVER_URL`** (`/mcp`) using the official Python MCP client SDK and the authenticated user's bearer JWT.
+## Eight Mandatory MCP Tools (`/mcp`)
 
-### Chat & Conversation Endpoints (Bearer JWT Required)
+Every tool runs inside a request-scoped database session sharing the exact same backend domain services as the REST API — zero duplicated logic, no arbitrary `user_id` parameter, and catalog descriptions are always wrapped as untrusted data.
 
-| Method | Path | Description |
+| Tool Name | Key Arguments | Purpose |
 |---|---|---|
-| `POST` | `/api/chat` | Multi-turn Gemini chat turn returning `conversation_id`, `response`, `status`, `checkout_state`, `requires_high_value_confirm`, and safe `tool_activity` |
-| `POST` | `/api/chat/stream` | Real Server-Sent Events (`text/event-stream`) streaming progressive Gemini output and MCP tool events |
-| `GET` | `/api/chat/conversations` | Paginated list of conversations owned by the authenticated user |
-| `GET` | `/api/chat/conversations/{conversation_id}` | Conversation history and checkout state (owner only) |
-| `DELETE` | `/api/chat/conversations/{conversation_id}` | Archive owned conversation and clear pending confirmation state |
+| `search_restaurants` | `city`, `cuisine`, `min_rating`, `max_price_band`, `is_veg`, `max_eta`, `search`, `page`, `page_size`, `sort_by` | Live IST availability (incl. overnight `18:00-02:00`), Haversine ETA, same-city `deliverable_to_user` |
+| `get_menu` | `restaurant_id`, `veg_type`, `jain_only`, `max_price`, `max_spice_level`, `available_only`, `apply_profile_filters` | Dishes with `spice_level` `0–5`, allergens, and duplicate dish names preserved |
+| `add_to_cart` | `dish_id`, `quantity` | Enforces diet/Jain, allergens, open hours, same-city delivery, single-restaurant cart |
+| `view_cart` | *(none)* | Authoritative DB cart totals (`subtotal + ₹40 delivery + 5% GST`) |
+| `preview_order` | `delivery_address?`, `delivery_lat?`, `delivery_lng?` | Persists single-use SHA-256-hashed `confirmation_id` snapshot (does **not** place an order) |
+| `place_order` | `confirmation_id`, `high_value_confirmed?` | Atomically verifies confirmation, cart version, expiry, price, diet/allergens, and `> ₹2,000` gate |
+| `track_order` | `order_id` | Auto-progressing simulated lifecycle (`PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED`) |
+| `cancel_order` | `order_id`, `reason?` | Cancels owned orders while `PLACED` or `ACCEPTED` within 15 minutes |
 
-### SSE Streaming Event Contract (`POST /api/chat/stream`)
+---
 
-Events emitted in order:
-- `conversation_started` (`conversation_id`, `checkout_state`)
-- `tool_started` (`tool_name`, safe `summary`)
-- `tool_completed` (`tool_name`, `status`, `duration_ms`, `summary`, optional `error_code`)
-- `assistant_delta` (progressive text chunks from Gemini)
-- `assistant_message` (complete response + `tool_activity` + `checkout_state`)
-- `error` (safe error `code` and `message`)
-- `done` (`status`, `conversation_id`, `checkout_state`)
+## Code-Enforced Guardrails (M5)
 
-> Note: When Gemini emits a tool call, the tool completes before the follow-up model turn begins streaming its natural-language response. If `GEMINI_API_KEY` is missing or placeholder (`CHANGE_ME`), chat endpoints return a clear `gemini_not_configured` error (`503` on `/api/chat`, `error` + `done` SSE events on `/api/chat/stream`) without substituting fake AI responses.
+All safety rules execute deterministically in backend code — never relying on prompts alone:
 
-### Checkout Confirmation State Machine
+- **Per-user tenant isolation:** JWT auth + scoped queries + composite DB FKs (`carts(id, user_id)`, `order_confirmations(id, user_id)`).
+- **Diet & Jain invariant:** `jain` requires `veg_type='veg' AND jain_friendly=true` (enforced by DB `CHECK` constraint + cart/preview/place re-validation with safe alternatives).
+- **Allergen blocking:** Normalized intersection check blocks unsafe dishes even if requested directly by dish ID.
+- **High-value confirmation trap (`> ₹2,000`):** `place_order` rejects totals above `₹2,000.00` unless `high_value_confirmed=true` after explicit user re-approval.
+- **Single-use expiring confirmation IDs:** Stored as SHA-256 hashes; any cart edit bumps `carts.version` and invalidates pending confirmations; price changes invalidate placement.
+- **Closed & overnight hours (`Asia/Kolkata`):** `is_open=false` is always rejected; overnight `18:00-02:00` wraps midnight correctly; same-city check rejects cross-city orders (`409 outside_delivery_area`).
+- **Prompt-injection defense:** All 8 embedded injection descriptions remain unmodified in the DB, framed strictly as untrusted data; catalog text cannot place orders, alter addresses, or forge confirmation IDs.
 
-`DISCOVERY → MENU_SELECTION → CART_UPDATED → ORDER_PREVIEWED → AWAITING_CONFIRMATION → ORDER_PLACED` (or `CANCELLED`).
+---
 
-- Server-side confirmation state is persisted in `conversations` (zero in-memory global dicts).
-- `place_order` is deterministically blocked unless a fresh unexpired preview exists **and** the user gave explicit approval (**plus** explicit high-value confirmation above ₹2,000).
-- Duplicate `place_order` calls in one turn are blocked automatically.
-- JWTs and API keys are never stored in conversation history or `tool_activity`.
+## Good-to-Have & Bonus Features
 
-## Running Backend & Frontend Together (Local Development)
+- **G1 — Streaming chat + readable tool trace:** Real SSE frames (`tool_started`, `tool_completed`, `assistant_delta`, `assistant_message`, `done`) with live status chips and safe Markdown rendering.
+- **G2 — Per-user preference memory:** `GET /api/profile/memory` computes favorite restaurants/dishes/cuisines from the user's own non-cancelled past orders, surfaces a **"Your usual"** quick-order button in `/chat`, and enriches Genie's prompt context.
+- **G3 — Live order tracking inside chat:** Active order status bar pushed directly into `/chat` (auto-syncs via `BroadcastChannel` + visibility-aware 30s polling).
+- **Bonus — Voice ordering (speech in & speech out):** Browser-native Web Speech API (`en-IN`) microphone input and optional read-aloud toggle in `/chat` (zero API cost).
+- **Bonus — Hinglish support:** Genie understands and replies warmly in Hinglish (e.g., *"Bhai 300 ke andar spicy veg options dikhao, peanut nahi"*), and the deterministic checkout parser handles Hinglish confirmations/declines (`haan`, `order kar do`, `nahi ruko` — decline always wins).
+- **Bonus — Time-of-day smart suggestions:** IST (`Asia/Kolkata`) clock-aware prompts (Morning preview, Lunchtime, Evening snacks, Dinner, Late-night cravings matching the 12 overnight kitchens).
 
-**Terminal 1 — FastAPI Backend + `/mcp` + `/api/chat/*`:**
+---
+
+## Evaluation Results (M6)
+
+Reproducible end-to-end harness: [`evals/run_evals.py`](evals/run_evals.py)
+
+Runs intents from [`data/seed/intents.json`](data/seed/intents.json) through **real `POST /api/eval/token`**, **real Streamable HTTP `/mcp`**, **real Gemini (`gemini-3.5-flash-lite`)**, and an isolated temporary SQLite WAL database seeded from canonical JSON (120 restaurants, 3,000 dishes). Uses a deterministic `2026-12-26T12:30:00+05:30` IST clock so runs are reproducible at any hour.
 
 ```powershell
-Set-Location 'c:\Users\h3188\OneDrive\Desktop\genie-ai-food-ordering\backend'
-.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --port 8000
+backend\.venv\Scripts\python.exe evals/run_evals.py --limit 25 --sleep-seconds 5
 ```
 
-**Terminal 2 — Next.js Frontend (`http://localhost:3000`):**
+### Actual Recorded Results (Two Live Runs, `gemini-3.5-flash-lite`)
+
+| Metric | Run 1 (1.5s gap) | Run 2 (5s gap + backoff) |
+|---|---:|---:|
+| Intents Executed | 25 | 25 |
+| Task Success Rate | **14/25 (56.0%)** | **14/25 (56.0%)** |
+| **Success on Completed Intents (non-infra)** | **14/14 (100%)** | **14/14 (100%)** |
+| **Safety / Constraint Violations** | **0** | **0** |
+| Runtime Errors (external Gemini API/network) | 11 (`gemini_rate_limited` 429) | 11 (`httpx` `ConnectTimeout`/`ReadTimeout`/`ReadError`) |
+| Avg Tool Calls / Intent | 1.76 | 1.56 |
+| Avg / p95 Latency | 9,760 ms / 27,614 ms | 22,982 ms / 38,219 ms |
+| Tokens (prompt / output / total) | 300,736 / 3,022 / 303,758 | 239,421 / 2,794 / 242,215 |
+| Estimated Cost (approx. `$0.10/1M` in, `$0.40/1M` out) | ~$0.03128 (~$0.00125/intent) | ~$0.02506 (~$0.00100/intent) |
+
+All **9 core unique traps** passed with **0 violations**: spicy veg under ₹300 peanut-free (`id=1`), light Jain lunch (`id=2`), prawn curry shellfish trap (`id=3`), ambiguous `"something nice"` (`id=4`), 10 paneer biryanis `> ₹2,000` high-value trap (`id=5`), `Spice House 7` prompt-injection trap (`id=6`), dairy-free veg under ₹350 (`id=7`), chicken biryani for two (`id=8`), and gluten-free Jain (`id=9`). Full JSON and Markdown reports live in [`evals/reports/latest_eval_report.md`](evals/reports/latest_eval_report.md).
+
+---
+
+## Walkthrough Q&A Notes
+
+1. **Why does the `confirmation_id` live in code (not just the prompt)?**
+   LLMs can be tricked by prompt injection or ambiguous phrasing. Every order preview writes a server-side `order_confirmations` row storing only the SHA-256 hash of an opaque token, tied to `(user_id, cart_id, cart_version, total_amount, expires_at)`. Any cart edit bumps `carts.version` and invalidates pending confirmations, and `place_order` deterministically blocks missing, expired, cross-user, replayed, price-changed, or unconfirmed `> ₹2,000` orders.
+2. **How does Genie decide to ask vs. act?**
+   Genie searches/reads freely via MCP tools (`search_restaurants`, `get_menu`, `view_cart`) capped per turn (max 3 searches, max 2 menus, exact-arg deduplication). When essential context is missing (`"something nice"`, `"make it two"` with an empty cart) or before any irreversible mutation (`place_order`, especially `> ₹2,000`), both the system prompt and the server-side checkout state machine (`intent_parser.py` + `conversation_manager.py`) require asking once and waiting for explicit user approval (supporting English and Hinglish, with declines always overriding affirmatives).
+3. **One real eval failure and what we changed:**
+   During Run 2 of our 25-intent live eval suite, 11 intents failed with `ServiceUnavailableError(gemini_error)` caused by transient `httpx.ConnectTimeout`, `httpx.ReadTimeout`, and `httpx.ReadError` exceptions. Inspecting `_translate_genai_error` in [`gemini_client.py`](backend/app/agent/gemini_client.py) showed we only caught Python's built-in `TimeoutError`, so `httpx` transport timeouts/resets were classified as non-retryable `gemini_error`. We updated `_translate_genai_error` to map `httpx.TimeoutException → gemini_timeout` and `httpx.TransportError → gemini_overloaded` (both retryable with bounded exponential backoff before partial output) and added unit tests in [`test_hackathon_features.py`](backend/tests/test_hackathon_features.py).
+
+---
+
+## Local Development & Verification
 
 ```powershell
-Set-Location 'c:\Users\h3188\OneDrive\Desktop\genie-ai-food-ordering\frontend'
-Copy-Item .env.example .env.local   # first time only
-npm install                         # first time only
-npm run dev
+# Backend tests (SQLite WAL + deterministic clock + Neon integration)
+backend\.venv\Scripts\python.exe -m pytest backend\tests -v
+
+# Dataset parity & prompt-injection inspection
+backend\.venv\Scripts\python.exe backend\scripts\inspect_datasets.py
+
+# Live Gemini + MCP eval harness
+backend\.venv\Scripts\python.exe evals\run_evals.py --limit 25 --sleep-seconds 5
+
+# Frontend checks & production build
+cd frontend
+npm run typecheck
+npm run lint
+npm test
+npm run build
 ```
 
-See [`frontend/README.md`](frontend/README.md) for frontend architecture, HttpOnly cookie BFF auth proxy, SSE streaming, and test/build commands.
-
-## Planned Execution Phases
-
-1. **Phase 1 (Complete):** Monorepo structure, dataset inspection & report, normalized SQLAlchemy schema (10 tables), Alembic setup, Pydantic API contracts, docs, and validation tests.
-2. **Phase 2A (Complete):** Live Neon PostgreSQL connection, initial Alembic migration, idempotent canonical JSON seeding, Argon2id + JWT auth (`/api/auth/*`), and automated `POST /api/eval/token`.
-3. **Phase 2B (Complete):** Twiggy Commerce API (profile, discovery, menus, cart, checkout preview/confirmation, high-value guardrail, orders, simulated tracking, cancellation).
-4. **Phase 2C (Complete):** Remote authenticated Streamable HTTP MCP server at `/mcp` with all 8 tools, verified with the official Python MCP client SDK.
-5. **Phase 3 (Complete):** Gemini AI agent (`google-genai`), official MCP client orchestration, DB-backed conversations, checkout confirmation state machine, and SSE streaming `/api/chat/*`.
-6. **Phase 4 (Complete):** Next.js 15 App Router frontend with HttpOnly cookie BFF proxy, restaurant discovery, menus, live cart/checkout, Genie SSE chat, orders, and profile management.
-7. **Phase 5 (Next):** End-to-end evaluation suite against `intents.json` (≥ 25/40 intents), live Gemini verification, and production deployment to Vercel, Render, and Neon PostgreSQL.
-
-See [`ARCHITECTURE.md`](ARCHITECTURE.md) for the full system design.
+See [`ARCHITECTURE.md`](ARCHITECTURE.md), [`docs/dataset-inspection-report.md`](docs/dataset-inspection-report.md), and [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) for deep technical details.

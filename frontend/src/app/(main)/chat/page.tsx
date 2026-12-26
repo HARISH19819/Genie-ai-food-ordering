@@ -5,27 +5,49 @@ import Link from "next/link";
 import {
   AlertCircle,
   CheckCircle2,
+  Clock,
   Loader2,
   MessageSquarePlus,
+  Mic,
+  MicOff,
+  Package,
   Send,
   ShoppingBag,
   Sparkles,
   Trash2,
+  Volume2,
+  VolumeX,
   XCircle,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { MarkdownText } from "@/components/chat/MarkdownText";
-import { chatApi } from "@/lib/api/client";
+import { chatApi, orderApi, profileApi } from "@/lib/api/client";
 import { consumeSSEStream } from "@/lib/streaming/sse";
-import { emitSync } from "@/lib/utils/liveSync";
+import { emitSync, useAutoSync } from "@/lib/utils/liveSync";
 import { formatDateTime } from "@/lib/utils/format";
+import { getTimeOfDaySuggestions } from "@/lib/utils/suggestions";
 import type {
   CheckoutState,
   ConversationSummary,
+  OrderMemoryResponse,
+  OrderResponse,
   ToolActivityItem,
 } from "@/types/api";
+
+interface BrowserSpeechRecognition {
+  lang: string;
+  interimResults: boolean;
+  maxAlternatives: number;
+  start: () => void;
+  stop: () => void;
+  onresult: ((ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+  onerror: (() => void) | null;
+  onend: (() => void) | null;
+}
+
+type SpeechRecognitionCtor = new () => BrowserSpeechRecognition;
 
 interface LocalMessage {
   id: string;
@@ -40,15 +62,28 @@ interface ActiveTool {
   summary: string;
 }
 
-const SUGGESTIONS = [
-  "Find top-rated veg restaurants in my city",
-  "Show me spicy Jain-friendly options under ₹300",
-  "What is in my cart right now?",
-  "Preview my order with ETA and taxes",
-];
+function speakText(text: string) {
+  if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+  try {
+    window.speechSynthesis.cancel();
+    const cleaned = text.replace(/[*_`#]/g, "").slice(0, 600);
+    const utterance = new SpeechSynthesisUtterance(cleaned);
+    utterance.lang = "en-IN";
+    utterance.rate = 1.05;
+    window.speechSynthesis.speak(utterance);
+  } catch {
+    // Non-fatal browser speech error.
+  }
+}
 
 export default function ChatPage() {
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+  const [memory, setMemory] = useState<OrderMemoryResponse | null>(null);
+  const [activeOrder, setActiveOrder] = useState<OrderResponse | null>(null);
+  const [voiceEnabled, setVoiceEnabled] = useState(false);
+  const [listening, setListening] = useState(false);
+  const [timeContext] = useState(() => getTimeOfDaySuggestions());
+  const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
   const [activeConvId, setActiveConvId] = useState<string | null>(null);
   const [checkoutState, setCheckoutState] = useState<CheckoutState>("DISCOVERY");
   const [requiresHighValue, setRequiresHighValue] = useState(false);
@@ -75,12 +110,85 @@ export default function ChatPage() {
     }
   }, []);
 
+  const loadLiveContext = useCallback(async () => {
+    try {
+      const [memRes, ordersRes] = await Promise.allSettled([
+        profileApi.memory(),
+        orderApi.list({ page: 1, page_size: 5, sort: "newest" }),
+      ]);
+      if (memRes.status === "fulfilled") setMemory(memRes.value);
+      if (ordersRes.status === "fulfilled") {
+        const live = ordersRes.value.items.find(
+          (o) => o.status !== "DELIVERED" && o.status !== "CANCELLED",
+        );
+        setActiveOrder(live ?? null);
+      }
+    } catch {
+      // Non-fatal side panels.
+    }
+  }, []);
+
   useEffect(() => {
     void loadConversations();
+    void loadLiveContext();
     return () => {
       abortRef.current?.abort();
+      recognitionRef.current?.stop();
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
     };
-  }, [loadConversations]);
+  }, [loadConversations, loadLiveContext]);
+
+  // G3: live order tracking pushed inside chat (visibility-aware 30s poll while active order exists).
+  useAutoSync(
+    ["orders"],
+    () => {
+      void loadLiveContext();
+    },
+    { pollIntervalMs: activeOrder ? 30_000 : undefined, focusCooldownMs: 10_000 },
+  );
+
+  function toggleVoiceInput() {
+    if (listening) {
+      recognitionRef.current?.stop();
+      setListening(false);
+      return;
+    }
+    const w = window as unknown as {
+      SpeechRecognition?: SpeechRecognitionCtor;
+      webkitSpeechRecognition?: SpeechRecognitionCtor;
+    };
+    const Ctor = w.SpeechRecognition || w.webkitSpeechRecognition;
+    if (!Ctor) {
+      setError("Voice input is not supported in this browser. Try Chrome or Edge.");
+      return;
+    }
+    setError(null);
+    const rec = new Ctor();
+    rec.lang = "en-IN";
+    rec.interimResults = false;
+    rec.maxAlternatives = 1;
+    rec.onresult = (ev) => {
+      const transcript = ev.results?.[0]?.[0]?.transcript?.trim() || "";
+      if (transcript) {
+        setInput((prev) => (prev ? `${prev} ${transcript}` : transcript));
+      }
+    };
+    rec.onerror = () => {
+      setListening(false);
+    };
+    rec.onend = () => {
+      setListening(false);
+    };
+    recognitionRef.current = rec;
+    setListening(true);
+    try {
+      rec.start();
+    } catch {
+      setListening(false);
+    }
+  }
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -215,6 +323,9 @@ export default function ChatPage() {
               m.id === assistantMsgId ? { ...m, content: full || m.content } : m,
             ),
           );
+          if (voiceEnabled && full) {
+            speakText(full);
+          }
         } else if (evt.event === "error") {
           const msg = String(evt.data.message || "An error occurred while chatting with Genie.");
           setError(msg);
@@ -331,6 +442,31 @@ export default function ChatPage() {
               {checkoutState.replace(/_/g, " ")}
             </Badge>
             {requiresHighValue && <Badge variant="danger">&gt; ₹2,000 confirm req.</Badge>}
+            <button
+              type="button"
+              onClick={() => {
+                setVoiceEnabled((v) => {
+                  const next = !v;
+                  if (!next && typeof window !== "undefined" && "speechSynthesis" in window) {
+                    window.speechSynthesis.cancel();
+                  }
+                  return next;
+                });
+              }}
+              aria-label={voiceEnabled ? "Mute voice replies" : "Read replies aloud"}
+              title={voiceEnabled ? "Mute voice replies" : "Read replies aloud"}
+              className={`inline-flex h-8 w-8 items-center justify-center rounded-xl border transition-colors cursor-pointer ${
+                voiceEnabled
+                  ? "border-orange-300 bg-orange-50 text-orange-700"
+                  : "border-stone-200 bg-white text-zinc-500 hover:bg-stone-50"
+              }`}
+            >
+              {voiceEnabled ? (
+                <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+              ) : (
+                <VolumeX className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+            </button>
             <Link href="/cart">
               <Button variant="outline" size="sm">
                 <ShoppingBag className="h-3.5 w-3.5" aria-hidden="true" />
@@ -339,6 +475,28 @@ export default function ChatPage() {
             </Link>
           </div>
         </div>
+
+        {/* G3: Live active order tracking pushed directly into Chat */}
+        {activeOrder && (
+          <Link
+            href="/orders"
+            className="flex flex-wrap items-center justify-between gap-2 border-b border-emerald-200/70 bg-emerald-50/70 px-5 py-2 text-xs text-emerald-900 transition-colors hover:bg-emerald-50"
+          >
+            <span className="inline-flex items-center gap-2 font-medium">
+              <Package className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
+              <span>
+                Live order <strong>{activeOrder.order_number}</strong> · {activeOrder.restaurant_name}
+              </span>
+            </span>
+            <span className="inline-flex items-center gap-2">
+              <Badge variant="success">{activeOrder.status.replace(/_/g, " ")}</Badge>
+              <span className="inline-flex items-center gap-1 text-emerald-700">
+                <Clock className="h-3 w-3" aria-hidden="true" />
+                {activeOrder.eta_minutes} min est.
+              </span>
+            </span>
+          </Link>
+        )}
 
         {/* Messages */}
         <div className="flex-1 space-y-4 overflow-y-auto px-5 py-5">
@@ -356,8 +514,23 @@ export default function ChatPage() {
                   I will always ask before placing an order.
                 </p>
               </div>
+              <div className="space-y-2 w-full">
+                <p className="inline-flex items-center gap-1.5 rounded-full bg-orange-50 px-3 py-1 text-[11px] font-medium text-orange-700">
+                  <Clock className="h-3 w-3" aria-hidden="true" />
+                  {timeContext.label}
+                </p>
+                {memory?.usual_suggestion && (
+                  <button
+                    type="button"
+                    onClick={() => sendMessage(memory.usual_suggestion!)}
+                    className="w-full rounded-xl border border-orange-200 bg-orange-50/60 px-3.5 py-2.5 text-left text-xs font-semibold text-orange-800 transition-colors hover:bg-orange-100 cursor-pointer"
+                  >
+                    ★ Your usual: {memory.usual_suggestion}
+                  </button>
+                )}
+              </div>
               <div className="grid w-full gap-2 sm:grid-cols-2">
-                {SUGGESTIONS.map((s) => (
+                {timeContext.suggestions.map((s) => (
                   <button
                     key={s}
                     type="button"
@@ -462,12 +635,30 @@ export default function ChatPage() {
           className="border-t border-stone-200 bg-white p-4"
         >
           <div className="flex items-end gap-2.5">
+            <button
+              type="button"
+              onClick={toggleVoiceInput}
+              disabled={streaming}
+              aria-label={listening ? "Stop voice input" : "Start voice ordering"}
+              title={listening ? "Listening… click to stop" : "Voice ordering (English / Hinglish)"}
+              className={`inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border transition-colors cursor-pointer disabled:opacity-50 ${
+                listening
+                  ? "border-red-300 bg-red-50 text-red-600 animate-pulse"
+                  : "border-stone-200 bg-white text-zinc-600 hover:bg-stone-50"
+              }`}
+            >
+              {listening ? (
+                <MicOff className="h-4 w-4" aria-hidden="true" />
+              ) : (
+                <Mic className="h-4 w-4" aria-hidden="true" />
+              )}
+            </button>
             <textarea
               rows={1}
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={handleKeyDown}
-              placeholder="Ask Genie for dishes, diets, or orders..."
+              placeholder={listening ? "Listening (English / Hinglish)..." : "Ask Genie for dishes, diets, or orders..."}
               className="max-h-32 min-h-[48px] flex-1 resize-none rounded-xl border border-stone-200 bg-stone-50/50 px-3.5 py-3 text-sm text-zinc-900 placeholder:text-zinc-400 focus-visible:border-orange-400 focus-visible:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/30"
               aria-label="Message Genie"
               disabled={streaming}

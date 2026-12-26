@@ -9,14 +9,15 @@ from __future__ import annotations
 import re
 
 _NEGATION_RE = re.compile(
-    r"\b(no|nope|nah|don't|do not|dont|cancel|stop|never|wait|hold on|not yet|"
-    r"change|modify|remove|add|instead|actually|skip|decline)\b",
+    r"\b(no|nope|nah|nahi|nahin|mat|ruko|ruk ja|don't|do not|dont|cancel|stop|never|wait|hold on|not yet|"
+    r"change|modify|remove|add|instead|actually|skip|decline|badal|hata)\b",
     re.IGNORECASE,
 )
 
 _CONFIRM_RE = re.compile(
     r"\b(yes|confirm|confirmed|go ahead|place (?:the |my )?order|proceed|"
-    r"approve|approved|looks good|sure|ok(?:ay)?(?:,| )+(?:place|confirm|go ahead|proceed))\b",
+    r"approve|approved|looks good|sure|ok(?:ay)?(?:,| )+(?:place|confirm|go ahead|proceed)|"
+    r"haan|haanji|order kar do|kar do|pack kar do|bhej do)\b",
     re.IGNORECASE,
 )
 
@@ -28,7 +29,7 @@ _HIGH_VALUE_RE = re.compile(
 )
 
 _SHORT_AFFIRMATIVE_RE = re.compile(
-    r"^\s*(?:yes|yep|yeah|confirm|confirmed|go ahead|proceed|place it|place order|approve|approved|do it)[\s.!]*$",
+    r"^\s*(?:yes|yep|yeah|haan|haanji|confirm|confirmed|go ahead|proceed|place it|place order|order kar do|kar do|pack kar do|bhej do|approve|approved|do it)[\s.!]*$",
     re.IGNORECASE,
 )
 

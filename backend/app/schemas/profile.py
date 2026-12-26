@@ -52,3 +52,32 @@ class ProfileUpdateRequest(APIModel):
         if lat_set != lng_set:
             raise ValueError("delivery_lat and delivery_lng must be provided together.")
         return self
+
+
+class OrderMemoryRestaurant(APIModel):
+    """Frequently ordered restaurant derived from the user's own order history."""
+
+    restaurant_id: str
+    restaurant_name: str
+    cuisine: str
+    order_count: int = Field(ge=1)
+
+
+class OrderMemoryDish(APIModel):
+    """Frequently ordered dish derived from the user's own order history."""
+
+    dish_id: str
+    dish_name: str
+    restaurant_id: str
+    restaurant_name: str
+    total_quantity: int = Field(ge=1)
+
+
+class OrderMemoryResponse(APIModel):
+    """Response contract for ``GET /api/profile/memory`` (G2 preference memory)."""
+
+    total_orders: int = Field(default=0, ge=0)
+    favorite_restaurants: list[OrderMemoryRestaurant] = Field(default_factory=list)
+    favorite_dishes: list[OrderMemoryDish] = Field(default_factory=list)
+    top_cuisines: list[str] = Field(default_factory=list)
+    usual_suggestion: str | None = None
