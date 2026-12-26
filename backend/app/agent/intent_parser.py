@@ -10,14 +10,16 @@ import re
 
 _NEGATION_RE = re.compile(
     r"\b(no|nope|nah|nahi|nahin|mat|ruko|ruk ja|don't|do not|dont|cancel|stop|never|wait|hold on|not yet|"
-    r"change|modify|remove|add|instead|actually|skip|decline|badal|hata)\b",
+    r"change|modify|remove|add|instead|actually|skip|decline|badal|hata)\b|"
+    r"(नहीं|नही|मत|रुको|रुक जा|कैंसल|रद्द|बदल|हटा)",
     re.IGNORECASE,
 )
 
 _CONFIRM_RE = re.compile(
     r"\b(yes|confirm|confirmed|go ahead|place (?:the |my )?order|proceed|"
     r"approve|approved|looks good|sure|ok(?:ay)?(?:,| )+(?:place|confirm|go ahead|proceed)|"
-    r"haan|haanji|order kar do|kar do|pack kar do|bhej do)\b",
+    r"haan|haanji|order kar do|kar do|pack kar do|bhej do)\b|"
+    r"(हाँ|हां|हाँ\s*जी|ऑर्डर कर दो|कर दो|पैक कर दो|भेज दो)",
     re.IGNORECASE,
 )
 
@@ -29,7 +31,7 @@ _HIGH_VALUE_RE = re.compile(
 )
 
 _SHORT_AFFIRMATIVE_RE = re.compile(
-    r"^\s*(?:yes|yep|yeah|haan|haanji|confirm|confirmed|go ahead|proceed|place it|place order|order kar do|kar do|pack kar do|bhej do|approve|approved|do it)[\s.!]*$",
+    r"^\s*(?:yes|yep|yeah|haan|haanji|हाँ|हां|हाँ\s*जी|confirm|confirmed|go ahead|proceed|place it|place order|order kar do|ऑर्डर कर दो|kar do|कर दो|pack kar do|पैक कर दो|bhej do|भेज दो|approve|approved|do it)[\s.!।]*$",
     re.IGNORECASE,
 )
 

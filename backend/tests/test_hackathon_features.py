@@ -33,6 +33,11 @@ def test_hinglish_confirmation_and_decline_safety() -> None:
     # Decline ALWAYS wins over affirmative words.
     assert is_explicit_confirmation("haan nahi abhi ruko") is False
     assert is_explicit_confirmation("yes but badal do") is False
+    # Devanagari Hindi voice transcripts
+    assert is_explicit_confirmation("हाँ") is True
+    assert is_explicit_confirmation("ऑर्डर कर दो") is True
+    assert is_explicit_decline("नहीं रुको") is True
+    assert is_explicit_confirmation("हाँ नहीं रुको") is False
 
 
 def test_order_memory_is_user_isolated_and_ignores_cancelled() -> None:

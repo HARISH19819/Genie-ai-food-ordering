@@ -68,14 +68,19 @@ interface ActiveTool {
   summary: string;
 }
 
-function speakText(text: string) {
+function speakText(text: string, lang: "en-IN" | "hi-IN") {
   if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
   try {
     window.speechSynthesis.cancel();
     const cleaned = text.replace(/[*_`#]/g, "").slice(0, 600);
     const utterance = new SpeechSynthesisUtterance(cleaned);
-    utterance.lang = "en-IN";
-    utterance.rate = 1.05;
+    utterance.lang = lang;
+    utterance.rate = 1.0;
+    const voices = window.speechSynthesis.getVoices();
+    const match =
+      voices.find((v) => v.lang.toLowerCase() === lang.toLowerCase()) ||
+      voices.find((v) => v.lang.toLowerCase().startsWith(lang.slice(0, 2)));
+    if (match) utterance.voice = match;
     window.speechSynthesis.speak(utterance);
   } catch {
     // Non-fatal browser speech error.
@@ -87,6 +92,7 @@ export default function ChatPage() {
   const [memory, setMemory] = useState<OrderMemoryResponse | null>(null);
   const [activeOrder, setActiveOrder] = useState<OrderResponse | null>(null);
   const [voiceEnabled, setVoiceEnabled] = useState(false);
+  const [voiceLang, setVoiceLang] = useState<"en-IN" | "hi-IN">("en-IN");
   const [listening, setListening] = useState(false);
   const [timeContext] = useState(() => getTimeOfDaySuggestions());
   const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
@@ -173,7 +179,7 @@ export default function ChatPage() {
     setError(null);
     const baseInput = input.trim();
     const rec = new Ctor();
-    rec.lang = "en-IN";
+    rec.lang = voiceLang;
     rec.interimResults = true;
     rec.maxAlternatives = 1;
     rec.onresult = (ev) => {
@@ -355,7 +361,7 @@ export default function ChatPage() {
             ),
           );
           if (voiceEnabled && full) {
-            speakText(full);
+            speakText(full, voiceLang);
           }
         } else if (evt.event === "error") {
           const msg = String(evt.data.message || "An error occurred while chatting with Genie.");
@@ -666,30 +672,72 @@ export default function ChatPage() {
           className="border-t border-stone-200 bg-white p-4"
         >
           <div className="flex items-end gap-2.5">
-            <button
-              type="button"
-              onClick={toggleVoiceInput}
-              disabled={streaming}
-              aria-label={listening ? "Stop voice input" : "Start voice ordering"}
-              title={listening ? "Listening… click to stop" : "Voice ordering (English / Hinglish)"}
-              className={`inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border transition-colors cursor-pointer disabled:opacity-50 ${
-                listening
-                  ? "border-red-300 bg-red-50 text-red-600 animate-pulse"
-                  : "border-stone-200 bg-white text-zinc-600 hover:bg-stone-50"
-              }`}
-            >
-              {listening ? (
-                <MicOff className="h-4 w-4" aria-hidden="true" />
-              ) : (
-                <Mic className="h-4 w-4" aria-hidden="true" />
-              )}
-            </button>
+            <div className="flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                onClick={toggleVoiceInput}
+                disabled={streaming}
+                aria-label={listening ? "Stop voice input" : "Start voice ordering"}
+                title={
+                  listening
+                    ? "Listening… click to stop"
+                    : voiceLang === "hi-IN"
+                      ? "Voice ordering (Hindi / हिन्दी)"
+                      : "Voice ordering (English - India)"
+                }
+                className={`inline-flex h-12 w-11 shrink-0 items-center justify-center rounded-xl border transition-colors cursor-pointer disabled:opacity-50 ${
+                  listening
+                    ? "border-red-300 bg-red-50 text-red-600 animate-pulse"
+                    : "border-stone-200 bg-white text-zinc-600 hover:bg-stone-50"
+                }`}
+              >
+                {listening ? (
+                  <MicOff className="h-4 w-4" aria-hidden="true" />
+                ) : (
+                  <Mic className="h-4 w-4" aria-hidden="true" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (listening) {
+                    recognitionRef.current?.stop();
+                    setListening(false);
+                  }
+                  setVoiceLang((prev) => (prev === "en-IN" ? "hi-IN" : "en-IN"));
+                }}
+                disabled={streaming}
+                aria-label={
+                  voiceLang === "en-IN"
+                    ? "Switch voice language to Hindi"
+                    : "Switch voice language to English"
+                }
+                title={
+                  voiceLang === "en-IN"
+                    ? "Voice language: English (click for Hindi / हिन्दी)"
+                    : "Voice language: Hindi / हिन्दी (click for English)"
+                }
+                className={`inline-flex h-12 px-2 shrink-0 items-center justify-center rounded-xl border text-[11px] font-bold transition-colors cursor-pointer disabled:opacity-50 ${
+                  voiceLang === "hi-IN"
+                    ? "border-orange-300 bg-orange-50 text-orange-700"
+                    : "border-stone-200 bg-white text-zinc-600 hover:bg-stone-50"
+                }`}
+              >
+                {voiceLang === "hi-IN" ? "हि" : "EN"}
+              </button>
+            </div>
             <textarea
               rows={1}
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={handleKeyDown}
-              placeholder={listening ? "Listening (English / Hinglish)..." : "Ask Genie for dishes, diets, or orders..."}
+              placeholder={
+                listening
+                  ? voiceLang === "hi-IN"
+                    ? "Listening in Hindi (हिन्दी)..."
+                    : "Listening in English..."
+                  : "Ask Genie for dishes, diets, or orders..."
+              }
               className="max-h-32 min-h-[48px] flex-1 resize-none rounded-xl border border-stone-200 bg-stone-50/50 px-3.5 py-3 text-sm text-zinc-900 placeholder:text-zinc-400 focus-visible:border-orange-400 focus-visible:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/30"
               aria-label="Message Genie"
               disabled={streaming}
