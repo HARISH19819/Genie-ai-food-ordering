@@ -42,8 +42,14 @@ interface BrowserSpeechRecognition {
   maxAlternatives: number;
   start: () => void;
   stop: () => void;
-  onresult: ((ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
-  onerror: (() => void) | null;
+  onresult: ((ev: {
+    resultIndex: number;
+    results: ArrayLike<{
+      isFinal?: boolean;
+      [index: number]: { transcript: string };
+    }>;
+  }) => void) | null;
+  onerror: ((ev: { error?: string }) => void) | null;
   onend: (() => void) | null;
 }
 
@@ -161,22 +167,46 @@ export default function ChatPage() {
     };
     const Ctor = w.SpeechRecognition || w.webkitSpeechRecognition;
     if (!Ctor) {
-      setError("Voice input is not supported in this browser. Try Chrome or Edge.");
+      setError("Voice input is not supported in this browser. Try Google Chrome or Microsoft Edge.");
       return;
     }
     setError(null);
+    const baseInput = input.trim();
     const rec = new Ctor();
     rec.lang = "en-IN";
-    rec.interimResults = false;
+    rec.interimResults = true;
     rec.maxAlternatives = 1;
     rec.onresult = (ev) => {
-      const transcript = ev.results?.[0]?.[0]?.transcript?.trim() || "";
-      if (transcript) {
-        setInput((prev) => (prev ? `${prev} ${transcript}` : transcript));
+      let finalText = "";
+      let interimText = "";
+      for (let i = 0; i < ev.results.length; i += 1) {
+        const res = ev.results[i];
+        const chunk = res?.[0]?.transcript || "";
+        if (res?.isFinal) {
+          finalText += chunk;
+        } else {
+          interimText += chunk;
+        }
+      }
+      const spoken = `${finalText}${interimText}`.trim();
+      if (spoken) {
+        setInput(baseInput ? `${baseInput} ${spoken}` : spoken);
       }
     };
-    rec.onerror = () => {
+    rec.onerror = (ev) => {
       setListening(false);
+      const code = ev?.error || "";
+      if (code === "not-allowed" || code === "service-not-allowed") {
+        setError("Microphone access was blocked. Allow microphone permission in your browser site settings and try again.");
+      } else if (code === "audio-capture") {
+        setError("No microphone was detected. Please connect a microphone and try again.");
+      } else if (code === "no-speech") {
+        setError("No speech detected. Click the mic button and speak clearly.");
+      } else if (code === "network") {
+        setError("Browser speech service is unavailable right now. Check your connection or try Chrome/Edge.");
+      } else if (code && code !== "aborted") {
+        setError(`Voice input stopped (${code}). Please try again.`);
+      }
     };
     rec.onend = () => {
       setListening(false);
@@ -187,6 +217,7 @@ export default function ChatPage() {
       rec.start();
     } catch {
       setListening(false);
+      setError("Unable to start voice recognition. Please allow microphone access and try again.");
     }
   }
 
