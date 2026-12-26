@@ -129,6 +129,12 @@ def test_group_order_enforces_participant_diet_and_host_only_checkout(
         assert checkout.added_count == 7
         assert checkout.group_status == "LOADED_TO_CART"
         assert checkout.cart.item_count == 7
+
+        # After loading to cart, edits/removals must be rejected cleanly.
+        from app.core.exceptions import ConflictError
+        with pytest.raises(ConflictError) as edit_exc:
+            svc.remove_item(user=host, code=g.share_code, item_id=g.items[0].id)
+        assert edit_exc.value.code == "group_order_closed"
     finally:
         db.close()
         engine.dispose()

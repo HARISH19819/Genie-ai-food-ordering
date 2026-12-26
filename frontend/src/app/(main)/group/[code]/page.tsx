@@ -19,24 +19,28 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError, groupApi, restaurantApi } from "@/lib/api/client";
+import { useAuthStore } from "@/stores/authStore";
 import { useCartStore } from "@/stores/cartStore";
 import { emitSync, useAutoSync } from "@/lib/utils/liveSync";
-import { formatINR } from "@/lib/utils/format";
+import { extractGroupCode, formatINR } from "@/lib/utils/format";
 import type { Dish, GroupOrderResponse } from "@/types/api";
 
 export default function GroupOrderRoomPage() {
   const params = useParams<{ code: string }>();
   const router = useRouter();
-  const code = params.code;
+  const rawCode = decodeURIComponent(params.code || "");
+  const code = extractGroupCode(rawCode) ?? rawCode.trim().toUpperCase();
+  const currentUserId = useAuthStore((s) => s.user?.id ?? null);
   const setCart = useCartStore((s) => s.setCart);
 
   const [group, setGroup] = useState<GroupOrderResponse | null>(null);
   const [dishes, setDishes] = useState<Dish[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [copiedMode, setCopiedMode] = useState<"link" | "code" | null>(null);
   const [busyDishId, setBusyDishId] = useState<string | null>(null);
   const [checkingOut, setCheckingOut] = useState(false);
+  const [skippedNotice, setSkippedNotice] = useState<string | null>(null);
 
   const loadGroup = useCallback(
     async (silent = false) => {
@@ -53,7 +57,13 @@ export default function GroupOrderRoomPage() {
         }
       } catch (err) {
         if (!silent) {
-          setError(err instanceof ApiError ? err.message : "Group order not found.");
+          if (err instanceof ApiError && err.status === 404) {
+            setError(
+              "Group order not found. Double-check the share code or ask the host to share a new link.",
+            );
+          } else {
+            setError(err instanceof ApiError ? err.message : "Unable to load group order.");
+          }
         }
       } finally {
         if (!silent) setLoading(false);
@@ -75,13 +85,17 @@ export default function GroupOrderRoomPage() {
     { enabled: Boolean(group), pollIntervalMs: 15_000, focusCooldownMs: 5_000 },
   );
 
-  async function handleCopyLink() {
+  async function handleCopy(mode: "link" | "code") {
     try {
-      await navigator.clipboard.writeText(window.location.href);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      const value =
+        mode === "link"
+          ? `${window.location.origin}/group/${encodeURIComponent(group?.share_code ?? code)}`
+          : (group?.share_code ?? code);
+      await navigator.clipboard.writeText(value);
+      setCopiedMode(mode);
+      setTimeout(() => setCopiedMode(null), 2000);
     } catch {
-      setCopied(false);
+      setCopiedMode(null);
     }
   }
 
@@ -110,11 +124,21 @@ export default function GroupOrderRoomPage() {
 
   async function handleCheckout() {
     setError(null);
+    setSkippedNotice(null);
     setCheckingOut(true);
     try {
       const res = await groupApi.checkout(code);
       setCart(res.cart);
       emitSync("cart", { notifySelf: false });
+      if (res.skipped.length > 0) {
+        const names = res.skipped
+          .map((s) => `${s.dish_name} (${s.added_by_name}: ${s.reason})`)
+          .join("; ");
+        setSkippedNotice(
+          `Loaded ${res.added_count} item(s) into your cart. Skipped due to your profile/availability: ${names}`,
+        );
+        return;
+      }
       router.push("/cart");
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to load group into cart.");
@@ -134,11 +158,16 @@ export default function GroupOrderRoomPage() {
 
   if (!group) {
     return (
-      <Card className="p-10 text-center space-y-3">
+      <Card className="p-10 text-center space-y-4">
         <p className="text-sm font-medium text-red-700">{error || "Group order not found."}</p>
-        <Link href="/discover">
-          <Button variant="outline">Back to Discover</Button>
-        </Link>
+        <div className="flex flex-wrap items-center justify-center gap-3">
+          <Link href="/group">
+            <Button>Back to Group orders</Button>
+          </Link>
+          <Link href="/discover">
+            <Button variant="outline">Back to Discover</Button>
+          </Link>
+        </div>
       </Card>
     );
   }
@@ -164,20 +193,59 @@ export default function GroupOrderRoomPage() {
           </p>
         </div>
 
-        <Button variant="outline" size="sm" onClick={handleCopyLink}>
-          {copied ? (
-            <>
-              <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
-              Link copied
-            </>
-          ) : (
-            <>
-              <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-              Copy share link
-            </>
-          )}
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="outline" size="sm" onClick={() => handleCopy("code")}>
+            {copiedMode === "code" ? (
+              <>
+                <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+                Code copied
+              </>
+            ) : (
+              <>
+                <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                Copy code
+              </>
+            )}
+          </Button>
+          <Button variant="outline" size="sm" onClick={() => handleCopy("link")}>
+            {copiedMode === "link" ? (
+              <>
+                <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+                Link copied
+              </>
+            ) : (
+              <>
+                <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                Copy share link
+              </>
+            )}
+          </Button>
+        </div>
       </Card>
+
+      {group.status !== "OPEN" && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-stone-200 bg-stone-50 p-3.5 text-xs text-zinc-700">
+          <span>
+            This group order has already been loaded into the host&apos;s cart and is no longer accepting new items.
+          </span>
+          {group.is_host && (
+            <Link href="/cart">
+              <Button size="sm" variant="outline">
+                Go to Cart
+              </Button>
+            </Link>
+          )}
+        </div>
+      )}
+
+      {skippedNotice && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900">
+          <span>{skippedNotice}</span>
+          <Link href="/cart">
+            <Button size="sm">Review Cart</Button>
+          </Link>
+        </div>
+      )}
 
       {error && (
         <div
@@ -249,14 +317,17 @@ export default function GroupOrderRoomPage() {
                   </div>
                   <div className="flex items-center gap-1.5">
                     <span className="font-medium">{formatINR(item.line_total)}</span>
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveItem(item.id)}
-                      aria-label={`Remove ${item.dish_name}`}
-                      className="rounded p-1 text-zinc-400 hover:bg-red-50 hover:text-red-600 cursor-pointer"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                    </button>
+                    {group.status === "OPEN" &&
+                      (group.is_host || (currentUserId && item.added_by_user_id === currentUserId)) && (
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveItem(item.id)}
+                          aria-label={`Remove ${item.dish_name}`}
+                          className="rounded p-1 text-zinc-400 hover:bg-red-50 hover:text-red-600 cursor-pointer"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                      )}
                   </div>
                 </div>
               ))}

@@ -110,3 +110,19 @@ export function getOpensAtLabel(
   const waitStr = h > 0 ? `${h}h ${m}m` : `${m}m`;
   return `Opens at ${hh}:${mm} IST (in ${waitStr})`;
 }
+
+/**
+ * Extract a normalized group share code (e.g. ``GRP-5URMYN``) from a full
+ * shared URL, pasted message, or bare code. Returns ``null`` if invalid.
+ */
+export function extractGroupCode(input: string): string | null {
+  const trimmed = input.trim();
+  if (!trimmed) return null;
+  const codeMatch = /\b(GRP-[A-Z0-9]{4,12})\b/i.exec(trimmed);
+  if (codeMatch) return codeMatch[1].toUpperCase();
+  const urlMatch = /\/group\/([A-Za-z0-9-]+)(?:[/?#]|$)/i.exec(trimmed);
+  if (urlMatch && /^GRP-[A-Z0-9]{4,12}$/i.test(urlMatch[1])) {
+    return urlMatch[1].toUpperCase();
+  }
+  return null;
+}

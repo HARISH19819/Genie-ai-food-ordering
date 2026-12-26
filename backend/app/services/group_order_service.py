@@ -266,6 +266,8 @@ class GroupOrderService:
 
     def remove_item(self, *, user: User, code: str, item_id: uuid.UUID) -> GroupOrderResponse:
         group = self._load_group_by_code(code)
+        if group.status != "OPEN":
+            raise ConflictError("This group order is no longer open for edits.", code="group_order_closed")
         item = next((i for i in group.items if i.id == item_id), None)
         if item is None:
             raise NotFoundError("Group order item not found.", code="group_item_not_found")

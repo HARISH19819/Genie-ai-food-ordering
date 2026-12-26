@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { AUTH_TIMEOUT_MS, ApiError, getSafeAlternativesFromError } from "@/lib/api/client";
 import {
+  extractGroupCode,
   formatAllergenLabel,
   formatINR,
   formatPriceBand,
@@ -29,6 +30,19 @@ describe("format helpers", () => {
       getOpensAtLabel("10:00-23:00", true, new Date("2026-12-26T03:00:00Z")),
     ).toBe("Opens at 10:00 IST (in 1h 30m)");
     expect(getOpensAtLabel("10:00-23:00", false)).toBe("Closed (unavailable)");
+  });
+
+  it("extracts group share codes from full URLs, pasted messages, or bare codes", () => {
+    expect(
+      extractGroupCode("https://genie-ai-food-ordering.vercel.app/group/GRP-5URMYN"),
+    ).toBe("GRP-5URMYN");
+    expect(
+      extractGroupCode("https://genie-ai-food-ordering.vercel.app/group/grp-5urmyn/?ref=wa#top"),
+    ).toBe("GRP-5URMYN");
+    expect(extractGroupCode("  grp-5urmyn  ")).toBe("GRP-5URMYN");
+    expect(extractGroupCode("Join my order GRP-5URMYN please")).toBe("GRP-5URMYN");
+    expect(extractGroupCode("not-a-valid-code")).toBeNull();
+    expect(extractGroupCode("   ")).toBeNull();
   });
 });
 

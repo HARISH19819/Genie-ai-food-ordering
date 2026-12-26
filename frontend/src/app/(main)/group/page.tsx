@@ -10,7 +10,7 @@ import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { groupApi } from "@/lib/api/client";
-import { formatINR } from "@/lib/utils/format";
+import { extractGroupCode, formatINR } from "@/lib/utils/format";
 import type { GroupOrderResponse } from "@/types/api";
 
 export default function GroupOrdersIndexPage() {
@@ -18,6 +18,7 @@ export default function GroupOrdersIndexPage() {
   const [groups, setGroups] = useState<GroupOrderResponse[]>([]);
   const [loading, setLoading] = useState(true);
   const [joinCode, setJoinCode] = useState("");
+  const [joinError, setJoinError] = useState<string | null>(null);
 
   useEffect(() => {
     groupApi
@@ -29,8 +30,13 @@ export default function GroupOrdersIndexPage() {
 
   function handleJoin(e: React.FormEvent) {
     e.preventDefault();
-    const cleaned = joinCode.trim().toUpperCase();
-    if (cleaned) router.push(`/group/${encodeURIComponent(cleaned)}`);
+    const code = extractGroupCode(joinCode);
+    if (!code) {
+      setJoinError("Enter a valid group code (e.g. GRP-5URMYN) or paste the full group link.");
+      return;
+    }
+    setJoinError(null);
+    router.push(`/group/${encodeURIComponent(code)}`);
   }
 
   return (
@@ -51,19 +57,27 @@ export default function GroupOrdersIndexPage() {
         </Link>
       </div>
 
-      <Card className="p-5">
+      <Card className="p-5 space-y-2.5">
         <form onSubmit={handleJoin} className="flex flex-col gap-2 sm:flex-row">
           <Input
-            placeholder="Enter share code (e.g. GRP-A1B2C3)"
+            placeholder="Paste share link or code (e.g. GRP-A1B2C3)"
             value={joinCode}
-            onChange={(e) => setJoinCode(e.target.value)}
-            aria-label="Group share code"
+            onChange={(e) => {
+              setJoinCode(e.target.value);
+              if (joinError) setJoinError(null);
+            }}
+            aria-label="Group share link or code"
           />
           <Button type="submit" disabled={!joinCode.trim()}>
             Join group
             <ArrowRight className="h-4 w-4" aria-hidden="true" />
           </Button>
         </form>
+        {joinError && (
+          <p role="alert" className="text-xs font-medium text-red-700">
+            {joinError}
+          </p>
+        )}
       </Card>
 
       {loading ? (
