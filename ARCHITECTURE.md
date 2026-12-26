@@ -220,7 +220,7 @@ All business and safety rules are **backend-enforced** — the LLM is never the 
    - Address overrides, auto-order placement, and competitor-closure claims from restaurant descriptions have zero authority over commerce API state.
 8. **Error hygiene:** Production API responses return structured `ErrorDetail` objects without stack traces, SQL errors, or secrets.
 
-## 10. Phase 3 — Gemini AI Agent & MCP Orchestration
+## 9. Gemini AI Agent & MCP Orchestration
 
 - **Gemini SDK:** Official `google-genai` async API (`client.aio.models.generate_content` / `generate_content_stream`) with native JSON Schema `FunctionDeclaration.parameters_json_schema` and `automatic_function_calling` disabled so `MCPToolExecutor` governs every call.
 - **MCP Client:** Official Python MCP SDK `streamable_http_client` connecting exclusively to `MCP_SERVER_URL` (`/mcp`) with the authenticated user's bearer JWT. Discovers the 8 tools dynamically via `list_tools()`.
@@ -228,10 +228,22 @@ All business and safety rules are **backend-enforced** — the LLM is never the 
 - **Checkout Confirmation State Machine:** Deterministic server-side transitions (`DISCOVERY → MENU_SELECTION → CART_UPDATED → ORDER_PREVIEWED → AWAITING_CONFIRMATION → ORDER_PLACED` / `CANCELLED`). `place_order` is blocked unless an unexpired preview exists and the user explicitly approved it (plus explicit high-value confirmation > ₹2,000).
 - **Streaming:** `POST /api/chat/stream` emits real SSE frames (`conversation_started`, `tool_started`, `tool_completed`, `assistant_delta`, `assistant_message`, `error`, `done`).
 
-## 9. Deployment Architecture
+## 10. Deployment Architecture
 
 - **Frontend (`frontend/`):** Deployed on **Vercel** (`https://genie-ai-food-ordering.vercel.app`) using Next.js 15 App Router with an HttpOnly `SameSite=Lax; Secure` BFF proxy (`BACKEND_API_BASE_URL`, `COOKIE_SECURE=true`), live cross-tab auto-sync (`BroadcastChannel` + visibility-aware polling), and `/api/health` cold-start warmup.
 - **Commerce Backend + Remote MCP Server (`backend/`):** Deployed as a single **Render** Web Service (`https://genie-backend-a42e.onrender.com`, MCP at `/mcp`) running `uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1` (`--workers 1` keeps MCP Streamable HTTP session state consistent in-process).
-- **Database:** **Neon PostgreSQL** with TLS (`?sslmode=require`), Alembic migrations (12 tables: 10 commerce/auth tables + `conversations` and `conversation_messages`), and idempotent seeding from canonical `data/seed/restaurants.json` and `data/seed/dishes.json`.
+- **Database:** **Neon PostgreSQL** with TLS (`?sslmode=require`), Alembic migrations (14 tables: 10 core commerce/auth tables + `conversations`, `conversation_messages`, `group_orders`, and `group_order_items`), and idempotent seeding from canonical `data/seed/restaurants.json` and `data/seed/dishes.json`.
 - **Same-City Delivery & Auto-Progressing Simulator:** Cross-city restaurants are marked `deliverable_to_user=false` (omitting cross-city ETAs and rejecting cart/preview/place with `409 outside_delivery_area`). Orders automatically advance along `PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED` at 10% / 25% / 65% / 100% of `eta_minutes` on read/track.
-- **Good-to-Have & Bonus Extensions:** Per-user preference memory (`GET /api/profile/memory`, G2), live active-order banner inside `/chat` (G3), browser-native Web Speech API voice ordering (`en-IN` mic + speaker), Hinglish intent parsing & replies, and IST time-of-day smart suggestions.
+- **Good-to-Have & Bonus Extensions:** Per-user preference memory (`GET /api/profile/memory`, G2), live active-order banner inside `/chat` (G3), browser-native Web Speech API voice ordering (`EN`/`हि` mic + speaker), Hinglish & Devanagari Hindi intent parsing & replies, IST time-of-day & Open-Meteo weather suggestions, shared-link Group Orders (`/group/[code]`), and one-tap live-revalidated Reorder.
+
+## 11. Key Architectural Trade-offs
+
+| Decision | Choice Made | Why & Trade-off |
+|---|---|---|
+| **Single Render service (`--workers 1`)** | Mount `/mcp` inside FastAPI | Keeps deployment free-tier simple and avoids separate service cold starts; limits horizontal scaling until MCP sessions move to Redis. |
+| **Live sync strategy** | `BroadcastChannel` + throttled focus + visibility-aware polling | Instant cross-tab sync with zero idle server cost; slightly less immediate than WebSockets for separate-device group orders (15s poll while visible). |
+| **Single-restaurant cart** | Reject cross-restaurant additions (`409`) | Matches real delivery economics (one driver, one ETA, clean subtotal + delivery fee); users must clear cart to switch restaurants. |
+| **Same-city delivery rule** | Reject cross-city orders (`409 outside_delivery_area`) | Eliminates unrealistic inter-city ETAs (e.g., 2,792 min); cross-city restaurants remain browsable for menu exploration. |
+| **Auto-progressing order simulator** | Deterministic ETA-based milestones computed on read/track | Demo orders naturally reach `DELIVERED` without needing background cron workers on Render Free; clearly labeled as simulated. |
+| **Voice ordering & weather** | Browser Web Speech API + Open-Meteo free API | Zero paid API keys or extra server latency; speech accuracy/support depends on Chrome/Edge, and weather falls back gracefully to `None`. |
+| **Evaluation database** | Ephemeral SQLite WAL seeded from canonical JSON | Zero pollution of production Neon records and deterministic `12:30 IST` repeatability; PostgreSQL-specific constraints are covered separately by live Neon tests. |

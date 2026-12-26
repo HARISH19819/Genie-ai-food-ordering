@@ -149,7 +149,36 @@ All **9 core unique traps** passed with **0 violations**: spicy veg under ₹300
 
 ---
 
-## Local Development & Verification
+## Feature Status Matrix
+
+| Requirement | Status | Implementation |
+|---|---|---|
+| **M1** Auth & profile (signup/login, diet, allergens, city, budget) | Complete | Argon2id + JWT, HttpOnly cookie BFF, `/api/auth/*`, `/api/profile` |
+| **M2** Commerce API (filters, ETA, lifecycle, closed hours) | Complete | `/api/restaurants`, `/api/cart`, `/api/orders`, IST overnight + same-city, auto-delivery simulator |
+| **M3** Remote MCP server (`/mcp`, 8 exact tools, confirmation ID) | Complete | Official Python MCP SDK Streamable HTTP, bearer auth, verified live |
+| **M4** Genie agent (multi-turn, clarifying Qs, preview + confirm) | Complete | Gemini `gemini-3.5-flash-lite` over `/mcp`, DB-backed confirmation state machine |
+| **M5** Guardrails in code (allergen, diet/Jain, >₹2,000, injections) | Complete | DB `CHECK`/composite FK constraints + backend enforcement |
+| **M6** Evals (≥25 intents, task success, violations, latency, cost) | Complete | `evals/run_evals.py` + `evals/reports/latest_eval_report.md` |
+| **G1** Streaming replies + readable tool trace | Complete | SSE `/api/chat/stream` + live tool chips + safe Markdown |
+| **G2** Preference memory from past orders | Complete | `GET /api/profile/memory` + "Your usual" button + prompt context |
+| **G3** Live order tracking pushed into chat | Complete | Active-order tracking bar in `/chat` with `BroadcastChannel` + visibility-aware poll |
+| **Bonus** Voice ordering (speech in/out) | Complete | Web Speech API (`EN` / `हि` toggle, `Permissions-Policy: microphone=(self)`) |
+| **Bonus** Hinglish & Hindi support | Complete | Hinglish/Devanagari prompt + deterministic confirmation/decline parsing |
+| **Bonus** Group orders via shared link | Complete | `/group`, `/group/[code]`, `/api/groups/*` (URL or code join, per-friend diet checks) |
+| **Bonus** Time-of-day & weather suggestions | Complete | IST meal-time prompts + free Open-Meteo city weather chip |
+| **Extra** Reorder with live re-validation | Complete | `POST /api/orders/{id}/reorder` (live prices, hours, diet/allergens) |
+| **Extra** Budget progress bar, Safety Receipt, reopen countdown | Complete | `/cart` budget meter, `/orders` immutable safety badge, IST reopen ETA |
+
+---
+
+## Local Development, `.env.example` & Test Logins
+
+1. **Copy environment template** ([`.env.example`](.env.example)) to `.env` at repo root and fill in real values (`DATABASE_URL`, `JWT_SECRET_KEY`, `GEMINI_API_KEY`). Copy [`frontend/.env.example`](frontend/.env.example) to `frontend/.env.local`. Never commit `.env` or `.env.local`.
+2. **Test / Evaluator logins:**
+   - **UI Guest Session:** Open https://genie-ai-food-ordering.vercel.app/login → **Continue with a guest session** → pick diet, city, allergens, budget (no email or address required).
+   - **API / MCP Token:** `POST /api/eval/token` (see Quick Start above).
+   - **Standard Account:** Sign up with any email and password (8+ chars, letters & numbers) at `/signup`.
+3. **Run locally:**
 
 ```powershell
 # Backend tests (SQLite WAL + deterministic clock + Neon integration)
@@ -157,6 +186,9 @@ backend\.venv\Scripts\python.exe -m pytest backend\tests -v
 
 # Dataset parity & prompt-injection inspection
 backend\.venv\Scripts\python.exe backend\scripts\inspect_datasets.py
+
+# Seed canonical JSON into PostgreSQL (after alembic upgrade head)
+cd backend; .\.venv\Scripts\python.exe -m alembic upgrade head; .\.venv\Scripts\python.exe -m scripts.seed_database
 
 # Live Gemini + MCP eval harness
 backend\.venv\Scripts\python.exe evals\run_evals.py --limit 25 --sleep-seconds 5
@@ -168,5 +200,14 @@ npm run lint
 npm test
 npm run build
 ```
+
+---
+
+## AI Usage Log
+
+- **Tools used:** Antigravity coding assistant (architecture review, scaffolding, debugging, test generation, and Playwright QA scripts) and Google Gemini (`gemini-3.5-flash-lite`) inside the running Genie product.
+- **How decisions were verified:** Every AI-suggested change was reviewed via `git diff`, validated with automated backend (`120/120` pytest) and frontend (`typecheck`, `lint`, `19/19` Vitest, clean `next build`) suites, and smoke-tested live against Neon PostgreSQL, Render, and Vercel.
+- **Real issues caught & fixed during human testing:** cross-city ETAs (`2792 min` → same-city delivery rule), `Permissions-Policy: microphone=()` blocking voice input, Hindi (`hi-IN`) voice language toggle, `GET /api/health` 503 path bug, chat ordered-list numbering reset, full URL pasting in Group Orders join box, and `httpx` transient timeout retry classification in `gemini_client.py`.
+- **Dataset integrity:** All 120 restaurants, 3,000 dishes, 40 intents, and 8 prompt-injection descriptions remain unmodified from the original hackathon zip.
 
 See [`ARCHITECTURE.md`](ARCHITECTURE.md), [`docs/dataset-inspection-report.md`](docs/dataset-inspection-report.md), and [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) for deep technical details.

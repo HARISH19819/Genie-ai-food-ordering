@@ -166,7 +166,7 @@ export default function HomePage() {
               Top rated{profile?.city ? ` in ${profile.city}` : ""}
             </h2>
             <p className="text-xs text-zinc-500">
-              Live availability and deterministic ETA calculated from the Genie backend.
+              Open nearby kitchens with live delivery times.
             </p>
           </div>
           <Link

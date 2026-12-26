@@ -370,7 +370,15 @@ export default function GroupOrderRoomPage() {
             </Button>
           ) : (
             <p className="text-center text-xs text-zinc-500">
-              Waiting for <strong>{group.host_name}</strong> to load &amp; confirm checkout.
+              {group.status === "OPEN" ? (
+                <>
+                  Waiting for <strong>{group.host_name}</strong> to load &amp; confirm checkout.
+                </>
+              ) : (
+                <>
+                  Loaded into <strong>{group.host_name}&apos;s</strong> cart for final confirmation.
+                </>
+              )}
             </p>
           )}
         </Card>
