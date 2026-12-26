@@ -323,7 +323,9 @@ export default function CartPage() {
 
             <div className="space-y-2 text-sm">
               <div className="flex justify-between text-zinc-600">
-                <span>Subtotal ({cart.item_count} items)</span>
+                <span>
+                  Subtotal ({cart.item_count} {cart.item_count === 1 ? "item" : "items"})
+                </span>
                 <span className="font-medium text-zinc-900">
                   {formatINR(preview ? preview.subtotal_amount : cart.subtotal_amount)}
                 </span>

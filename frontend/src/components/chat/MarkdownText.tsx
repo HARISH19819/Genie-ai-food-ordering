@@ -97,7 +97,9 @@ export function MarkdownText({ content }: { content: string }) {
     }
 
     // Ordered numbered list (1. / 2.)
-    if (/^\d+\.\s+/.test(trimmed)) {
+    const orderedMatch = /^(\d+)\.\s+/.exec(trimmed);
+    if (orderedMatch) {
+      const startNum = Number(orderedMatch[1]);
       const items: ReactNode[] = [];
       while (i < lines.length && /^\d+\.\s+/.test(lines[i].trim())) {
         const itemText = lines[i].trim().replace(/^\d+\.\s+/, "");
@@ -105,7 +107,11 @@ export function MarkdownText({ content }: { content: string }) {
         i += 1;
       }
       blocks.push(
-        <ol key={`olb-${i}`} className="list-decimal space-y-1 pl-5">
+        <ol
+          key={`olb-${i}`}
+          start={startNum > 0 ? startNum : 1}
+          className="list-decimal space-y-1 pl-5"
+        >
           {items}
         </ol>,
       );

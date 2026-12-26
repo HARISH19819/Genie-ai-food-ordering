@@ -9,8 +9,9 @@ export const maxDuration = 60;
  * the user is still typing credentials on `/login` or `/signup`.
  */
 export async function GET() {
+  const rootUrl = getBackendApiBaseUrl().replace(/\/api$/, "");
   try {
-    const res = await fetch(`${getBackendApiBaseUrl()}/health`, {
+    const res = await fetch(`${rootUrl}/health`, {
       cache: "no-store",
     });
     return NextResponse.json(

@@ -467,8 +467,8 @@ export default function ChatPage() {
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={handleKeyDown}
-              placeholder="Ask Genie to find dishes, check allergies, or preview your order..."
-              className="max-h-32 min-h-[44px] flex-1 resize-none rounded-xl border border-stone-200 bg-stone-50/50 px-3.5 py-2.5 text-sm text-zinc-900 placeholder:text-zinc-400 focus-visible:border-orange-400 focus-visible:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/30"
+              placeholder="Ask Genie for dishes, diets, or orders..."
+              className="max-h-32 min-h-[48px] flex-1 resize-none rounded-xl border border-stone-200 bg-stone-50/50 px-3.5 py-3 text-sm text-zinc-900 placeholder:text-zinc-400 focus-visible:border-orange-400 focus-visible:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/30"
               aria-label="Message Genie"
               disabled={streaming}
             />

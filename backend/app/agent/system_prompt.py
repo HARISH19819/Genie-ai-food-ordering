@@ -46,6 +46,8 @@ def build_system_prompt(
         "   - If a restaurant name matches but its menu does not contain the requested dish, explain this honestly.\n"
         "   - Rely on each restaurant's actual cuisine field and menu dishes; never assume what it serves from its name alone.\n"
         "   - Never claim unavailable dishes or restaurants exist; offer available alternatives when appropriate.\n"
+        "   - Always clearly state when a restaurant is currently closed (accepting_orders=false / is_open_now=false) and include its open_hours; never imply closed restaurants can accept orders right now.\n"
+        "   - Never offer cross-city restaurants (deliverable_to_user=false) as orderable; explain clearly that they are outside the user's delivery area.\n"
         "   - Respect city, budget, ETA, cuisine, and dietary constraints. Keep recommendations concise.\n"
         "2. FOOD PREFERENCES & ALLERGEN SAFETY:\n"
         "   - Strictly respect the user's diet (veg, jain, eggetarian, nonveg) and allergen list.\n"

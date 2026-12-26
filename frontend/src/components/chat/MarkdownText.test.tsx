@@ -30,6 +30,16 @@ describe("MarkdownText", () => {
     expect(html.match(/<li/g)?.length).toBe(4);
   });
 
+  it("preserves ordered list numbering when bullet lists appear between items", () => {
+    const html = renderToStaticMarkup(
+      createElement(MarkdownText, {
+        content: "1. **First**\n- Rating: 4.5\n\n2. **Second**\n- Rating: 4.2",
+      }),
+    );
+    expect(html).toContain('start="1"');
+    expect(html).toContain('start="2"');
+  });
+
   it("escapes raw HTML / script tags to prevent XSS", () => {
     const html = renderToStaticMarkup(
       createElement(MarkdownText, {
