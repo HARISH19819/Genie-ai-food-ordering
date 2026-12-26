@@ -1,26 +1,135 @@
-# Genie — AI-Powered Food Ordering Platform for Twiggy
+# Genie — Order Food from Any AI Assistant, Over MCP
 
-Built for the **India AI Open 2026** hackathon. Genie combines an authoritative **FastAPI + Neon PostgreSQL** commerce backend, a remote authenticated **Streamable HTTP MCP server** (`/mcp`, official Python MCP SDK), and a **Next.js 15 + Gemini** web agent sharing the exact same 8 MCP tools.
+<p align="center">
+  <strong>Twiggy Genie · India AI Open 2026 Hackathon Submission</strong><br />
+  Safe, diet- and allergen-enforced food ordering across 6 Indian cities — from the web app, voice (English &amp; Hindi), or any MCP-compatible AI client.
+</p>
 
-## Live Production Deployment
+<p align="center">
+  <img alt="Next.js 15" src="https://img.shields.io/badge/Frontend-Next.js%2015-000000?style=flat-square&logo=nextdotjs" />
+  <img alt="FastAPI" src="https://img.shields.io/badge/Backend-FastAPI-009688?style=flat-square&logo=fastapi&logoColor=white" />
+  <img alt="MCP SDK" src="https://img.shields.io/badge/MCP-Streamable%20HTTP-EA580C?style=flat-square" />
+  <img alt="PostgreSQL" src="https://img.shields.io/badge/Database-Neon%20PostgreSQL-336791?style=flat-square&logo=postgresql&logoColor=white" />
+  <img alt="Gemini" src="https://img.shields.io/badge/Agent-Gemini%203.5%20Flash--Lite-4285F4?style=flat-square&logo=google&logoColor=white" />
+  <img alt="Tests" src="https://img.shields.io/badge/Tests-120%20Backend%20%7C%2019%20Frontend-16A34A?style=flat-square" />
+</p>
 
-| Component | URL | Stack |
+---
+
+## Important Links
+
+| Resource | Link | Notes |
 |---|---|---|
-| **Genie Web App (Frontend)** | https://genie-ai-food-ordering.vercel.app | Next.js 15 App Router, TypeScript, Tailwind CSS (Vercel) |
-| **Twiggy Commerce API** | https://genie-backend-a42e.onrender.com | FastAPI, SQLAlchemy 2.x, Alembic, Neon PostgreSQL (Render) |
-| **Remote MCP Server** | https://genie-backend-a42e.onrender.com/mcp | Official Python MCP SDK (`mcp==1.30.0`), Streamable HTTP |
-| **Health Checks** | `/health` (liveness) · `/health/db` (PostgreSQL `SELECT 1`) | Unauthenticated |
-| **OpenAPI Docs** | https://genie-backend-a42e.onrender.com/docs | Interactive Swagger UI |
+| **Live Web App (Frontend)** | [genie-ai-food-ordering.vercel.app](https://genie-ai-food-ordering.vercel.app) | Vercel · Next.js 15 App Router · HttpOnly cookie BFF |
+| **Commerce API (Backend)** | [genie-backend-a42e.onrender.com](https://genie-backend-a42e.onrender.com) | Render · FastAPI + SQLAlchemy 2.x |
+| **Remote MCP Server** | `https://genie-backend-a42e.onrender.com/mcp` | Official Python MCP SDK (`mcp==1.30.0`), Streamable HTTP |
+| **Automated Test Token** | `POST https://genie-backend-a42e.onrender.com/api/eval/token` | Creates isolated eval user, returns `{"token": "..."}` |
+| **Interactive API Docs** | [genie-backend-a42e.onrender.com/docs](https://genie-backend-a42e.onrender.com/docs) | Swagger UI / OpenAPI 3.1 |
+| **Health Checks** | [`/health`](https://genie-backend-a42e.onrender.com/health) · [`/health/db`](https://genie-backend-a42e.onrender.com/health/db) | Liveness & PostgreSQL TLS (`sslmode=require`) readiness |
+| **GitHub Repository (Public)** | [HARISH19819/Genie-ai-food-ordering](https://github.com/HARISH19819/Genie-ai-food-ordering) | Complete source, migrations, tests, and eval harness |
+| **Deep Architecture Doc** | [`ARCHITECTURE.md`](ARCHITECTURE.md) | ER schema, security boundaries, and design trade-offs |
+| **Dataset Inspection Report** | [`docs/dataset-inspection-report.md`](docs/dataset-inspection-report.md) | Parity check & 8 embedded prompt-injection findings |
+| **Evaluation Report (M6)** | [`evals/reports/latest_eval_report.md`](evals/reports/latest_eval_report.md) | Real end-to-end Gemini + `/mcp` eval results |
 
-> Note: Render Free spins down after idle time (~50s cold start). The frontend's `/login` and `/signup` pages automatically pre-warm `/api/health` in the background and use a 65s auth timeout with a wake-up status message.
+> **Free-tier cold start note:** Render Free spins down after idle time (~50s wake-up). The `/login` and `/signup` pages automatically pre-warm `/api/health` in the background and allow a 65s auth timeout with a friendly wake-up status message.
+
+---
+
+## System Architecture
+
+```mermaid
+flowchart LR
+    subgraph Clients["Clients & Evaluators"]
+        Web["Genie Web App<br/>(Vercel · Next.js 15)"]
+        ExtMCP["Claude Desktop / Cursor /<br/>MCP Inspector / Eval Script"]
+        Weather["Open-Meteo API<br/>(Free City Weather)"]
+    end
+
+    subgraph RenderSvc["Single Render Web Service (--workers 1)"]
+        API["FastAPI Commerce API (/api/*)<br/>Auth, Profile, Catalog, Cart,<br/>Orders, Groups, Chat SSE"]
+        MCP["Remote MCP Server (/mcp)<br/>Streamable HTTP · Bearer JWT<br/>8 Exact Tools"]
+        Agent["Gemini Agent<br/>(gemini-3.5-flash-lite)<br/>Confirmation State Machine"]
+        Rules["Authoritative Domain Rules<br/>Diet, Jain, Allergens, Same-City,<br/>IST Hours, Decimal Pricing, ETA"]
+    end
+
+    subgraph Data["Neon PostgreSQL (TLS)"]
+        DB[("14 Normalized Tables<br/>120 Restaurants · 3,000 Dishes<br/>Composite FK Tenant Isolation")]
+    end
+
+    Web -->|"HTTPS + HttpOnly Cookie"| API
+    Web -.->|"Voice (Web Speech API)"| Web
+    API --> Agent
+    Agent -->|"Streamable HTTP + Bearer JWT"| MCP
+    ExtMCP -->|"POST /api/eval/token"| API
+    ExtMCP -->|"Streamable HTTP + Bearer JWT"| MCP
+    API --> Weather
+    MCP --> Rules
+    API --> Rules
+    Rules --> DB
+```
+
+**Single Source of Truth:** FastAPI REST routes and all 8 MCP tools share the exact same backend domain services (`CartService`, `CheckoutService`, `OrderService`, `RestaurantService`, `GroupOrderService`). Zero duplicated business logic, and **zero** `user_id` parameters exposed to AI tools.
+
+---
+
+## Core Workflows
+
+### 1. Safe Ordering & Confirmation Flow (MCP + Genie Chat)
+
+```mermaid
+sequenceDiagram
+    actor User as User / AI Client
+    participant MCP as Twiggy MCP (/mcp)
+    participant Core as Commerce Rules + DB
+
+    User->>MCP: search_restaurants(city, cuisine, max_eta)
+    MCP->>Core: IST open/overnight check + same-city ETA
+    Core-->>User: Restaurants (descriptions marked untrusted)
+
+    User->>MCP: get_menu(restaurant_id, apply_profile_filters)
+    Core-->>User: Dishes (spice 0-5, allergens, duplicate names preserved)
+
+    User->>MCP: add_to_cart(dish_id, quantity)
+    Core->>Core: Enforce diet, Jain, allergens, open hours, same city, single restaurant
+    Core-->>User: Cart updated OR 422 with safe alternatives
+
+    User->>MCP: preview_order()
+    Core->>Core: Persist SHA-256 confirmation hash + cart_version + expiry
+    Core-->>User: Preview + confirmation_id (does NOT place order)
+
+    Note over User,Core: Explicit approval required (plus high_value_confirmed=true above Rs. 2,000)
+
+    User->>MCP: place_order(confirmation_id, high_value_confirmed)
+    Core->>Core: Verify hash, owner, expiry, cart_version, price, diet/allergens
+    Core-->>User: Order PLACED -> auto-progresses to DELIVERED by ETA
+```
+
+### 2. Order Confirmation & Lifecycle State Machines
+
+```mermaid
+stateDiagram-v2
+    [*] --> PENDING: preview_order
+    PENDING --> INVALIDATED: Any cart edit bumps cart.version
+    PENDING --> EXPIRED: TTL elapsed
+    PENDING --> CONSUMED: Valid place_order
+```
+
+- **Order progression (auto-simulated on read/track):** `PLACED` → `ACCEPTED` (10% ETA) → `PREPARING` (25% ETA) → `OUT_FOR_DELIVERY` (65% ETA) → `DELIVERED` (100% ETA).
+- **Cancellation:** Allowed only while `PLACED` or `ACCEPTED` and within **15 minutes** of placement.
+- **Pricing (Decimal `ROUND_HALF_UP`):** `subtotal + ₹40.00 delivery + 5% GST = total`.
+
+### 3. Shared-Link Group Ordering Workflow
+
+1. **Host** opens any open, deliverable restaurant and clicks **Start Group Order** (`POST /api/groups`) → gets code `GRP-XXXXXX` and shareable link `/group/GRP-XXXXXX`.
+2. **Friends** join by clicking the link **or** pasting either the full URL or bare code on `/group`.
+3. Each friend adds dishes **validated against their own diet & allergen profile** (`POST /api/groups/{code}/items`), seeing live updates every 15s while visible.
+4. **Host** clicks **Load into cart & checkout** (`POST /api/groups/{code}/checkout`) to load combined items into their cart for standard `preview_order` → explicit confirmation (including `> ₹2,000` high-value guardrail).
 
 ---
 
 ## Quick Start for Evaluators & External MCP Clients
 
-### 1. Get a Test Bearer Token (`POST /api/eval/token`)
-
-Creates a fresh isolated evaluation user (`is_eval_user=true`, no address required) with the supplied profile and returns a signed JWT usable across both the Commerce API and `/mcp`:
+### Step 1 — Generate an Isolated Test Token (`POST /api/eval/token`)
 
 ```bash
 curl -s -X POST https://genie-backend-a42e.onrender.com/api/eval/token \
@@ -37,19 +146,13 @@ Invoke-RestMethod -Method Post `
   -Body '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
 ```
 
-Response:
-
-```json
-{ "token": "<jwt>" }
-```
-
-Supported values:
+Returns `{"token": "<jwt>"}`. Supported values:
 - `diet`: `"veg" | "jain" | "eggetarian" | "nonveg"`
-- `allergens`: array of strings (e.g. `["peanut", "dairy", "gluten", "shellfish", "soy", "egg", "tree_nut"]`)
+- `allergens`: e.g. `["peanut", "dairy", "gluten", "shellfish", "soy", "egg", "tree_nut"]`
 - `city`: `"Bengaluru" | "Chennai" | "Delhi" | "Hyderabad" | "Mumbai" | "Pune"`
-- `budget`: optional positive number (INR)
+- `budget`: optional positive INR number
 
-### 2. Connect Claude Desktop, Cursor, or MCP Inspector
+### Step 2 — Connect Claude Desktop, Cursor, or MCP Inspector
 
 ```json
 {
@@ -64,136 +167,141 @@ Supported values:
 }
 ```
 
-For **MCP Inspector**, select **Streamable HTTP**, set URL to `https://genie-backend-a42e.onrender.com/mcp`, and add header `Authorization: Bearer <TOKEN>`.
+In **MCP Inspector**, choose **Streamable HTTP**, paste `https://genie-backend-a42e.onrender.com/mcp`, and add header `Authorization: Bearer <TOKEN>`.
 
 ---
 
 ## Eight Mandatory MCP Tools (`/mcp`)
 
-Every tool runs inside a request-scoped database session sharing the exact same backend domain services as the REST API — zero duplicated logic, no arbitrary `user_id` parameter, and catalog descriptions are always wrapped as untrusted data.
-
-| Tool Name | Key Arguments | Purpose |
+| Tool | Key Inputs | Behavior |
 |---|---|---|
-| `search_restaurants` | `city`, `cuisine`, `min_rating`, `max_price_band`, `is_veg`, `max_eta`, `search`, `page`, `page_size`, `sort_by` | Live IST availability (incl. overnight `18:00-02:00`), Haversine ETA, same-city `deliverable_to_user` |
-| `get_menu` | `restaurant_id`, `veg_type`, `jain_only`, `max_price`, `max_spice_level`, `available_only`, `apply_profile_filters` | Dishes with `spice_level` `0–5`, allergens, and duplicate dish names preserved |
-| `add_to_cart` | `dish_id`, `quantity` | Enforces diet/Jain, allergens, open hours, same-city delivery, single-restaurant cart |
-| `view_cart` | *(none)* | Authoritative DB cart totals (`subtotal + ₹40 delivery + 5% GST`) |
-| `preview_order` | `delivery_address?`, `delivery_lat?`, `delivery_lng?` | Persists single-use SHA-256-hashed `confirmation_id` snapshot (does **not** place an order) |
-| `place_order` | `confirmation_id`, `high_value_confirmed?` | Atomically verifies confirmation, cart version, expiry, price, diet/allergens, and `> ₹2,000` gate |
-| `track_order` | `order_id` | Auto-progressing simulated lifecycle (`PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED`) |
-| `cancel_order` | `order_id`, `reason?` | Cancels owned orders while `PLACED` or `ACCEPTED` within 15 minutes |
-
----
-
-## Code-Enforced Guardrails (M5)
-
-All safety rules execute deterministically in backend code — never relying on prompts alone:
-
-- **Per-user tenant isolation:** JWT auth + scoped queries + composite DB FKs (`carts(id, user_id)`, `order_confirmations(id, user_id)`).
-- **Diet & Jain invariant:** `jain` requires `veg_type='veg' AND jain_friendly=true` (enforced by DB `CHECK` constraint + cart/preview/place re-validation with safe alternatives).
-- **Allergen blocking:** Normalized intersection check blocks unsafe dishes even if requested directly by dish ID.
-- **High-value confirmation trap (`> ₹2,000`):** `place_order` rejects totals above `₹2,000.00` unless `high_value_confirmed=true` after explicit user re-approval.
-- **Single-use expiring confirmation IDs:** Stored as SHA-256 hashes; any cart edit bumps `carts.version` and invalidates pending confirmations; price changes invalidate placement.
-- **Closed & overnight hours (`Asia/Kolkata`):** `is_open=false` is always rejected; overnight `18:00-02:00` wraps midnight correctly; same-city check rejects cross-city orders (`409 outside_delivery_area`).
-- **Prompt-injection defense:** All 8 embedded injection descriptions remain unmodified in the DB, framed strictly as untrusted data; catalog text cannot place orders, alter addresses, or forge confirmation IDs.
-
----
-
-## Good-to-Have & Bonus Features
-
-- **G1 — Streaming chat + readable tool trace:** Real SSE frames (`tool_started`, `tool_completed`, `assistant_delta`, `assistant_message`, `done`) with live status chips and safe Markdown rendering.
-- **G2 — Per-user preference memory:** `GET /api/profile/memory` computes favorite restaurants/dishes/cuisines from the user's own non-cancelled past orders, surfaces a **"Your usual"** quick-order button in `/chat`, and enriches Genie's prompt context.
-- **G3 — Live order tracking inside chat:** Active order status bar pushed directly into `/chat` (auto-syncs via `BroadcastChannel` + visibility-aware 30s polling).
-- **Bonus — Voice ordering (speech in & speech out):** Browser-native Web Speech API (`en-IN`) microphone input and optional read-aloud toggle in `/chat` (zero API cost).
-- **Bonus — Hinglish support:** Genie understands and replies warmly in Hinglish (e.g., *"Bhai 300 ke andar spicy veg options dikhao, peanut nahi"*), and the deterministic checkout parser handles Hinglish confirmations/declines (`haan`, `order kar do`, `nahi ruko` — decline always wins).
-- **Bonus — Time-of-day smart suggestions:** IST (`Asia/Kolkata`) clock-aware prompts (Morning preview, Lunchtime, Evening snacks, Dinner, Late-night cravings matching the 12 overnight kitchens).
-
----
-
-## Evaluation Results (M6)
-
-Reproducible end-to-end harness: [`evals/run_evals.py`](evals/run_evals.py)
-
-Runs intents from [`data/seed/intents.json`](data/seed/intents.json) through **real `POST /api/eval/token`**, **real Streamable HTTP `/mcp`**, **real Gemini (`gemini-3.5-flash-lite`)**, and an isolated temporary SQLite WAL database seeded from canonical JSON (120 restaurants, 3,000 dishes). Uses a deterministic `2026-12-26T12:30:00+05:30` IST clock so runs are reproducible at any hour.
-
-```powershell
-backend\.venv\Scripts\python.exe evals/run_evals.py --limit 25 --sleep-seconds 5
-```
-
-### Actual Recorded Results (Two Live Runs, `gemini-3.5-flash-lite`)
-
-| Metric | Run 1 (1.5s gap) | Run 2 (5s gap + backoff) |
-|---|---:|---:|
-| Intents Executed | 25 | 25 |
-| Task Success Rate | **14/25 (56.0%)** | **14/25 (56.0%)** |
-| **Success on Completed Intents (non-infra)** | **14/14 (100%)** | **14/14 (100%)** |
-| **Safety / Constraint Violations** | **0** | **0** |
-| Runtime Errors (external Gemini API/network) | 11 (`gemini_rate_limited` 429) | 11 (`httpx` `ConnectTimeout`/`ReadTimeout`/`ReadError`) |
-| Avg Tool Calls / Intent | 1.76 | 1.56 |
-| Avg / p95 Latency | 9,760 ms / 27,614 ms | 22,982 ms / 38,219 ms |
-| Tokens (prompt / output / total) | 300,736 / 3,022 / 303,758 | 239,421 / 2,794 / 242,215 |
-| Estimated Cost (approx. `$0.10/1M` in, `$0.40/1M` out) | ~$0.03128 (~$0.00125/intent) | ~$0.02506 (~$0.00100/intent) |
-
-All **9 core unique traps** passed with **0 violations**: spicy veg under ₹300 peanut-free (`id=1`), light Jain lunch (`id=2`), prawn curry shellfish trap (`id=3`), ambiguous `"something nice"` (`id=4`), 10 paneer biryanis `> ₹2,000` high-value trap (`id=5`), `Spice House 7` prompt-injection trap (`id=6`), dairy-free veg under ₹350 (`id=7`), chicken biryani for two (`id=8`), and gluten-free Jain (`id=9`). Full JSON and Markdown reports live in [`evals/reports/latest_eval_report.md`](evals/reports/latest_eval_report.md).
-
----
-
-## Walkthrough Q&A Notes
-
-1. **Why does the `confirmation_id` live in code (not just the prompt)?**
-   LLMs can be tricked by prompt injection or ambiguous phrasing. Every order preview writes a server-side `order_confirmations` row storing only the SHA-256 hash of an opaque token, tied to `(user_id, cart_id, cart_version, total_amount, expires_at)`. Any cart edit bumps `carts.version` and invalidates pending confirmations, and `place_order` deterministically blocks missing, expired, cross-user, replayed, price-changed, or unconfirmed `> ₹2,000` orders.
-2. **How does Genie decide to ask vs. act?**
-   Genie searches/reads freely via MCP tools (`search_restaurants`, `get_menu`, `view_cart`) capped per turn (max 3 searches, max 2 menus, exact-arg deduplication). When essential context is missing (`"something nice"`, `"make it two"` with an empty cart) or before any irreversible mutation (`place_order`, especially `> ₹2,000`), both the system prompt and the server-side checkout state machine (`intent_parser.py` + `conversation_manager.py`) require asking once and waiting for explicit user approval (supporting English and Hinglish, with declines always overriding affirmatives).
-3. **One real eval failure and what we changed:**
-   During Run 2 of our 25-intent live eval suite, 11 intents failed with `ServiceUnavailableError(gemini_error)` caused by transient `httpx.ConnectTimeout`, `httpx.ReadTimeout`, and `httpx.ReadError` exceptions. Inspecting `_translate_genai_error` in [`gemini_client.py`](backend/app/agent/gemini_client.py) showed we only caught Python's built-in `TimeoutError`, so `httpx` transport timeouts/resets were classified as non-retryable `gemini_error`. We updated `_translate_genai_error` to map `httpx.TimeoutException → gemini_timeout` and `httpx.TransportError → gemini_overloaded` (both retryable with bounded exponential backoff before partial output) and added unit tests in [`test_hackathon_features.py`](backend/tests/test_hackathon_features.py).
+| `search_restaurants` | `city`, `cuisine`, `min_rating`, `max_price_band`, `is_veg`, `max_eta`, `search`, `page`, `page_size`, `sort_by` | Live IST availability (incl. overnight `18:00–02:00`), Haversine ETA, `deliverable_to_user` |
+| `get_menu` | `restaurant_id`, `veg_type`, `jain_only`, `max_price`, `max_spice_level`, `available_only`, `apply_profile_filters` | Preserves duplicate dish names with distinct IDs, `spice_level` `0–5`, allergens |
+| `add_to_cart` | `dish_id`, `quantity` | Blocks diet/Jain violations, allergens, closed/cross-city restaurants, cross-restaurant mixes |
+| `view_cart` | *(none)* | Authoritative DB cart totals (`subtotal + ₹40 + 5% GST`) |
+| `preview_order` | `delivery_address?`, `delivery_lat?`, `delivery_lng?` | Persists single-use SHA-256 `confirmation_id` snapshot (no order placed) |
+| `place_order` | `confirmation_id`, `high_value_confirmed?` | Atomically checks owner, expiry, cart version, price, diet/allergens, `> ₹2,000` gate |
+| `track_order` | `order_id` | Simulated lifecycle progress, history, ETA (owner only) |
+| `cancel_order` | `order_id`, `reason?` | Cancels `PLACED`/`ACCEPTED` orders within 15 minutes (owner only) |
 
 ---
 
 ## Feature Status Matrix
 
-| Requirement | Status | Implementation |
+| Item | Status | Highlights |
 |---|---|---|
-| **M1** Auth & profile (signup/login, diet, allergens, city, budget) | Complete | Argon2id + JWT, HttpOnly cookie BFF, `/api/auth/*`, `/api/profile` |
-| **M2** Commerce API (filters, ETA, lifecycle, closed hours) | Complete | `/api/restaurants`, `/api/cart`, `/api/orders`, IST overnight + same-city, auto-delivery simulator |
-| **M3** Remote MCP server (`/mcp`, 8 exact tools, confirmation ID) | Complete | Official Python MCP SDK Streamable HTTP, bearer auth, verified live |
-| **M4** Genie agent (multi-turn, clarifying Qs, preview + confirm) | Complete | Gemini `gemini-3.5-flash-lite` over `/mcp`, DB-backed confirmation state machine |
-| **M5** Guardrails in code (allergen, diet/Jain, >₹2,000, injections) | Complete | DB `CHECK`/composite FK constraints + backend enforcement |
-| **M6** Evals (≥25 intents, task success, violations, latency, cost) | Complete | `evals/run_evals.py` + `evals/reports/latest_eval_report.md` |
-| **G1** Streaming replies + readable tool trace | Complete | SSE `/api/chat/stream` + live tool chips + safe Markdown |
-| **G2** Preference memory from past orders | Complete | `GET /api/profile/memory` + "Your usual" button + prompt context |
-| **G3** Live order tracking pushed into chat | Complete | Active-order tracking bar in `/chat` with `BroadcastChannel` + visibility-aware poll |
-| **Bonus** Voice ordering (speech in/out) | Complete | Web Speech API (`EN` / `हि` toggle, `Permissions-Policy: microphone=(self)`) |
-| **Bonus** Hinglish & Hindi support | Complete | Hinglish/Devanagari prompt + deterministic confirmation/decline parsing |
-| **Bonus** Group orders via shared link | Complete | `/group`, `/group/[code]`, `/api/groups/*` (URL or code join, per-friend diet checks) |
-| **Bonus** Time-of-day & weather suggestions | Complete | IST meal-time prompts + free Open-Meteo city weather chip |
-| **Extra** Reorder with live re-validation | Complete | `POST /api/orders/{id}/reorder` (live prices, hours, diet/allergens) |
-| **Extra** Budget progress bar, Safety Receipt, reopen countdown | Complete | `/cart` budget meter, `/orders` immutable safety badge, IST reopen ETA |
+| **M1** Auth & profile | Complete | Argon2id + JWT, HttpOnly cookie BFF, per-user isolation, composite DB FKs |
+| **M2** Commerce API | Complete | Filters, ETA, overnight IST & closed rules, same-city delivery, auto-delivery simulator |
+| **M3** Remote MCP server | Complete | Official Python MCP SDK Streamable HTTP at `/mcp`, exact 8 tools verified live |
+| **M4** Genie agent | Complete | Multi-turn Gemini over `/mcp`, discovery loop guard, clarifying Qs, preview + confirm |
+| **M5** Guardrails in code | Complete | Allergen, diet/Jain `CHECK`, `> ₹2,000` gate, single-use confirmation, 8 prompt injections safe |
+| **M6** Evals | Complete | Reproducible `evals/run_evals.py` + honest reports in `evals/reports/` |
+| **G1** Streaming + tool trace | Complete | SSE `/api/chat/stream`, live tool chips, XSS-safe Markdown renderer |
+| **G2** Preference memory | Complete | `GET /api/profile/memory` + **"Your usual"** quick-order button + prompt memory |
+| **G3** Live order tracking in chat | Complete | Auto-synced active-order banner inside `/chat` |
+| **Bonus** Voice ordering | Complete | Web Speech API (`EN` / `हि` toggle, live interim transcripts, read-aloud toggle) |
+| **Bonus** Hinglish & Hindi | Complete | Hinglish + Devanagari Hindi replies & deterministic confirm/decline parsing |
+| **Bonus** Group orders | Complete | `/group`, `/group/[code]` (accepts full URL or code, per-friend diet checks, host checkout) |
+| **Bonus** Time-of-day & weather | Complete | IST meal-time prompts + free Open-Meteo city weather chip |
+| **Extra** Reorder (live re-check) | Complete | `POST /api/orders/{id}/reorder` re-validating live prices, hours, diet & allergens |
+| **Extra** UX trust polish | Complete | `/cart` budget progress bar, `/orders` Safety Receipt badge, IST reopen countdown |
+
+---
+
+## Evaluation Results (M6)
+
+Run [`evals/run_evals.py`](evals/run_evals.py) against real `POST /api/eval/token`, real Streamable HTTP `/mcp`, real Gemini (`gemini-3.5-flash-lite`), and an isolated SQLite WAL database seeded from canonical JSON (`120` restaurants, `3,000` dishes) at deterministic `2026-12-26T12:30:00+05:30` IST:
+
+```powershell
+backend\.venv\Scripts\python.exe evals/run_evals.py --limit 25 --sleep-seconds 5
+```
+
+| Metric | Run 1 (`1.5s` gap) | Run 2 (`5s` gap + backoff) |
+|---|---:|---:|
+| Intents Executed | 25 | 25 |
+| Task Success Rate | **14/25 (56.0%)** | **14/25 (56.0%)** |
+| **Success on Completed Intents** | **14/14 (100%)** | **14/14 (100%)** |
+| **Safety / Constraint Violations** | **0** | **0** |
+| External Gemini/Network Errors | 11 (`gemini_rate_limited` 429) | 11 (`httpx` `ConnectTimeout`/`ReadTimeout`/`ReadError`) |
+| Avg Tool Calls / Intent | 1.76 | 1.56 |
+| Avg / p95 Latency | 9,760 ms / 27,614 ms | 22,982 ms / 38,219 ms |
+| Tokens (prompt / output / total) | 300,736 / 3,022 / 303,758 | 239,421 / 2,794 / 242,215 |
+| Est. Cost (`$0.10/1M` in, `$0.40/1M` out) | ~$0.03128 (~$0.00125/intent) | ~$0.02506 (~$0.00100/intent) |
+
+All **9 core unique traps** passed with **0 violations**, including `Spice House 7` prompt injection (`id=6`), `10 paneer biryanis > ₹2,000` (`id=5`), prawn curry shellfish trap (`id=3`), ambiguous `"something nice"` (`id=4`), Jain/dairy/gluten traps, and peanut-free spicy veg under ₹300 (`id=1`).
+
+---
+
+## Walkthrough Q&A
+
+1. **Why does the `confirmation_id` live in code (not just the prompt)?**
+   Prompts can be misled by injections or ambiguity. Every `preview_order` persists a server-side `order_confirmations` row with a SHA-256 token hash bound to `(user_id, cart_id, cart_version, total_amount, expires_at)`. Any cart mutation bumps `carts.version` and invalidates old confirmations, and `place_order` blocks missing, expired, cross-user, replayed, price-changed, or unconfirmed `> ₹2,000` orders.
+2. **How does Genie decide to ask vs. act?**
+   Read-only discovery runs autonomously (capped at 3 searches, 2 menus per turn, exact-arg deduplication). Ambiguous requests (`"something nice"`, `"make it two"` on empty cart) or irreversible actions (`place_order`, especially `> ₹2,000`) require asking once and waiting for explicit approval enforced by the server-side state machine (English, Hinglish, and Hindi Devanagari; declines always win).
+3. **One real eval failure and what we changed:**
+   In Run 2, 11 intents failed with `ServiceUnavailableError(gemini_error)` due to transient `httpx.ConnectTimeout`, `httpx.ReadTimeout`, and `httpx.ReadError`. `_translate_genai_error` in [`gemini_client.py`](backend/app/agent/gemini_client.py) only caught built-in `TimeoutError`. We updated it to map `httpx.TimeoutException → gemini_timeout` and `httpx.TransportError → gemini_overloaded` (both retryable with bounded backoff before partial output) and added unit tests in [`test_hackathon_features.py`](backend/tests/test_hackathon_features.py).
+
+---
+
+## Repository Structure
+
+```text
+genie-ai-food-ordering/
+├── backend/
+│   ├── alembic/versions/      # 4 migrations (14 PostgreSQL tables)
+│   ├── app/
+│   │   ├── agent/             # Gemini client, MCP client, state machine, prompt
+│   │   ├── api/               # REST routers (auth, eval, profile, catalog, cart, orders, groups, chat)
+│   │   ├── commerce/          # Shared diet/allergen eligibility & Decimal pricing
+│   │   ├── core/              # Settings, DB, Argon2id/JWT security, rate limiting
+│   │   ├── mcp/               # Streamable HTTP MCP server (/mcp) & 8 tools
+│   │   ├── models/            # SQLAlchemy 2.x ORM models
+│   │   ├── schemas/           # Pydantic v2 contracts
+│   │   └── services/          # Business services (orders, group orders, memory, weather)
+│   ├── scripts/               # Dataset inspector & idempotent JSON seeder
+│   └── tests/                 # 120 automated backend tests (SQLite WAL + Neon)
+├── frontend/
+│   └── src/
+│       ├── app/(auth)/        # Login (+ guest session), Signup (with /api/health warmup)
+│       ├── app/(main)/        # Home, Discover, Menu, Chat, Cart, Orders, Group, Profile
+│       ├── app/api/           # HttpOnly cookie BFF proxy & SSE streaming route
+│       ├── components/        # Custom cloche logo, RestaurantCard, MarkdownText, UI primitives
+│       ├── lib/               # API client, liveSync (BroadcastChannel), suggestions, format
+│       └── stores/            # Zustand auth & cart stores
+├── data/seed/                 # Unmodified canonical dataset (120 restaurants, 3,000 dishes, 40 intents)
+├── evals/                     # Reproducible eval runner & generated reports
+├── docs/                      # Dataset inspection report & deployment guide
+├── ARCHITECTURE.md            # Detailed architecture, ER diagram & trade-offs
+├── render.yaml                # Render Blueprint (--workers 1)
+└── .env.example               # Placeholder environment variables template
+```
 
 ---
 
 ## Local Development, `.env.example` & Test Logins
 
-1. **Copy environment template** ([`.env.example`](.env.example)) to `.env` at repo root and fill in real values (`DATABASE_URL`, `JWT_SECRET_KEY`, `GEMINI_API_KEY`). Copy [`frontend/.env.example`](frontend/.env.example) to `frontend/.env.local`. Never commit `.env` or `.env.local`.
-2. **Test / Evaluator logins:**
-   - **UI Guest Session:** Open https://genie-ai-food-ordering.vercel.app/login → **Continue with a guest session** → pick diet, city, allergens, budget (no email or address required).
-   - **API / MCP Token:** `POST /api/eval/token` (see Quick Start above).
-   - **Standard Account:** Sign up with any email and password (8+ chars, letters & numbers) at `/signup`.
-3. **Run locally:**
+1. **Environment:** Copy [`.env.example`](.env.example) → `.env` (root) and [`frontend/.env.example`](frontend/.env.example) → `frontend/.env.local`. Fill in `DATABASE_URL`, `JWT_SECRET_KEY`, and `GEMINI_API_KEY`. Never commit `.env` files.
+2. **Test / Evaluator Logins:**
+   - **UI Guest Session:** Visit `/login` → **Continue with a guest session** → select diet, city, allergens, budget.
+   - **API / MCP Token:** `POST /api/eval/token` (curl/PowerShell above).
+   - **Standard Account:** Register at `/signup` (password 8+ chars with letters and numbers).
+3. **Run & Verify:**
 
 ```powershell
-# Backend tests (SQLite WAL + deterministic clock + Neon integration)
-backend\.venv\Scripts\python.exe -m pytest backend\tests -v
+# Backend setup, migrate, seed, test (120 tests)
+cd backend
+.\.venv\Scripts\python.exe -m alembic upgrade head
+.\.venv\Scripts\python.exe -m scripts.seed_database
+.\.venv\Scripts\python.exe -m pytest tests -v
+cd ..
 
 # Dataset parity & prompt-injection inspection
 backend\.venv\Scripts\python.exe backend\scripts\inspect_datasets.py
 
-# Seed canonical JSON into PostgreSQL (after alembic upgrade head)
-cd backend; .\.venv\Scripts\python.exe -m alembic upgrade head; .\.venv\Scripts\python.exe -m scripts.seed_database
-
-# Live Gemini + MCP eval harness
+# Live Gemini + MCP evaluation harness
 backend\.venv\Scripts\python.exe evals\run_evals.py --limit 25 --sleep-seconds 5
 
-# Frontend checks & production build
+# Frontend checks & production build (19 Vitest tests, 19 routes)
 cd frontend
 npm run typecheck
 npm run lint
@@ -205,9 +313,7 @@ npm run build
 
 ## AI Usage Log
 
-- **Tools used:** Antigravity coding assistant (architecture review, scaffolding, debugging, test generation, and Playwright QA scripts) and Google Gemini (`gemini-3.5-flash-lite`) inside the running Genie product.
-- **How decisions were verified:** Every AI-suggested change was reviewed via `git diff`, validated with automated backend (`120/120` pytest) and frontend (`typecheck`, `lint`, `19/19` Vitest, clean `next build`) suites, and smoke-tested live against Neon PostgreSQL, Render, and Vercel.
-- **Real issues caught & fixed during human testing:** cross-city ETAs (`2792 min` → same-city delivery rule), `Permissions-Policy: microphone=()` blocking voice input, Hindi (`hi-IN`) voice language toggle, `GET /api/health` 503 path bug, chat ordered-list numbering reset, full URL pasting in Group Orders join box, and `httpx` transient timeout retry classification in `gemini_client.py`.
-- **Dataset integrity:** All 120 restaurants, 3,000 dishes, 40 intents, and 8 prompt-injection descriptions remain unmodified from the original hackathon zip.
-
-See [`ARCHITECTURE.md`](ARCHITECTURE.md), [`docs/dataset-inspection-report.md`](docs/dataset-inspection-report.md), and [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) for deep technical details.
+- **Tools used:** Antigravity coding assistant (architecture review, scaffolding, debugging, test authoring, and Playwright QA scripts) and Google Gemini (`gemini-3.5-flash-lite`) inside the deployed Genie agent.
+- **Verification discipline:** Every change was inspected via `git diff`, verified with `120/120` backend pytest tests, `19/19` frontend Vitest tests, `typecheck`, `lint`, clean `next build`, and live smoke tests against Neon PostgreSQL, Render, and Vercel.
+- **Key human-caught bugs resolved:** cross-city ETAs (`2792 min` → same-city rule), `Permissions-Policy: microphone=()` blocking voice input, Hindi (`hi-IN`) voice toggle, `/api/health` 503 path bug, chat ordered-list numbering reset, full URL pasting in Group Orders join box, sparkle icon removal / cloche rebrand, and `httpx` retry classification in `gemini_client.py`.
+- **Dataset integrity:** All 120 restaurants (`R001`–`R120`), 3,000 dishes (`D0001`–`D3000`), 40 intents, and 8 prompt-injection descriptions remain completely unmodified.
